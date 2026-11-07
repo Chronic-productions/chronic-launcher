@@ -60,6 +60,30 @@ object ThemeRotation {
             accentHex = "#6CC4FF",
             backgroundTopHex = "#080B0E",
             backgroundBottomHex = "#12222E"
+        ),
+        LookTheme(
+            id = "midnight", name = "Midnight",
+            description = "Filled icons with a deep blue accent on a dark navy gradient.",
+            iconStyle = IconStyle.FILLED,
+            accentHex = "#5B8DEF",
+            backgroundTopHex = "#070A14",
+            backgroundBottomHex = "#101B33"
+        ),
+        LookTheme(
+            id = "forest", name = "Forest",
+            description = "Outline icons with a forest green accent on a dark green gradient.",
+            iconStyle = IconStyle.OUTLINE,
+            accentHex = "#7DBA8A",
+            backgroundTopHex = "#070B08",
+            backgroundBottomHex = "#12211A"
+        ),
+        LookTheme(
+            id = "crimson", name = "Crimson",
+            description = "Round icons with a dark rose accent on a dark crimson gradient.",
+            iconStyle = IconStyle.ROUND,
+            accentHex = "#E06A7A",
+            backgroundTopHex = "#0E080A",
+            backgroundBottomHex = "#2A1218"
         )
     )
 

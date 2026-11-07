@@ -24,7 +24,8 @@ and evolves as you use it. Dark, minimal style throughout.
   color (`#7C6CFF`).
 - **Automatic look rotation** (`ThemeRotation.kt`) — every few days the
   AI companion changes the icons and background theme **on its own**
-  (Smoke → Violet Night → Ember → Frost, then back around). Free, no SP.
+  (Smoke → Violet Night → Ember → Frost → Midnight → Forest → Crimson,
+  then back around). Free, no SP.
   It announces each change in the companion panel ("New look today…").
 
 All companion data is small and local (SharedPreferences). No account, no
@@ -32,7 +33,7 @@ cloud sync in v1.
 
 ## Automatic look rotation
 
-The companion cycles through four dark minimal looks:
+The companion cycles through seven dark minimal looks:
 
 | Look | Icons | Background |
 | --- | --- | --- |
@@ -40,6 +41,9 @@ The companion cycles through four dark minimal looks:
 | Violet Night | Filled, violet accent | Deep night gradient |
 | Ember | Round, warm ember accent | Dark warm gradient |
 | Frost | Square, cool frost accent | Dark blue gradient |
+| Midnight | Filled, deep blue accent | Dark navy gradient |
+| Forest | Outline, forest green accent | Dark green gradient |
+| Crimson | Round, dark rose accent | Dark crimson gradient |
 
 - Default: rotation **on**, every **3 days**. Change it in
   Companion Settings → Auto-rotation: on/off toggle, and an interval
