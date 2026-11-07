@@ -12,8 +12,10 @@ import androidx.appcompat.app.AppCompatActivity
 /**
  * Settings and hints screen: current setup, unlock shop (spend SP),
  * automatic look rotation (the AI companion changes icons and
- * background themes on its own every few days), and the font/icon
- * customization hints from the starter pack.
+ * background themes on its own every few days), weekly suggestions
+ * (little subtle hints through the week, based on how the phone is
+ * used — suggestions only, you confirm before one is applied), and
+ * the font/icon customization hints from the starter pack.
  */
 class SettingsActivity : AppCompatActivity() {
 
@@ -26,6 +28,7 @@ class SettingsActivity : AppCompatActivity() {
 
         refreshShop()
         setupRotationControls()
+        setupSuggestionControls()
 
         findViewById<Button>(R.id.backButton).setOnClickListener { finish() }
         setupShopButton(R.id.buyFontButton, Companion.UnlockType.FONT_PACK, "font-pack")
@@ -88,6 +91,51 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Weekly suggestion controls: on/off toggle, and how often —
+     * a few times a week (Mon, Wed, Fri) or every day. Default: on,
+     * a few times a week. Suggestions are suggestions only; applying
+     * one earns +15 SP and never happens without a tap.
+     */
+    private fun setupSuggestionControls() {
+        val suggestionSwitch = findViewById<Switch>(R.id.suggestionSwitch)
+        suggestionSwitch.isChecked = store.suggestionsEnabled
+        suggestionSwitch.setOnCheckedChangeListener { _, checked ->
+            store.suggestionsEnabled = checked
+            refreshShop()
+        }
+
+        val frequencyGroup = findViewById<RadioGroup>(R.id.frequencyGroup)
+        when (store.suggestionFrequency) {
+            Suggestions.FREQUENCY_DAILY -> frequencyGroup.check(R.id.frequencyDailyButton)
+            else -> frequencyGroup.check(R.id.frequencyFewButton)
+        }
+        frequencyGroup.setOnCheckedChangeListener { _, checkedId ->
+            store.suggestionFrequency = when (checkedId) {
+                R.id.frequencyDailyButton -> Suggestions.FREQUENCY_DAILY
+                else -> Suggestions.FREQUENCY_FEW
+            }
+            refreshShop()
+        }
+    }
+
+    /** One line saying whether a suggestion is waiting, or when the next one is due. */
+    private fun suggestionTimingText(): String {
+        val today = java.time.LocalDate.now()
+        return when {
+            store.suggestionShownToday() ->
+                "Today's suggestion was already shared."
+            Suggestions.dueToday(store.suggestionFrequency, today) ->
+                "A suggestion is waiting on your home screen."
+            else -> {
+                val next = Suggestions.nextSuggestionDay(store.suggestionFrequency, today)
+                val dayName = next.dayOfWeek.name.lowercase()
+                    .replaceFirstChar { it.uppercase() }
+                "Next suggestion: $dayName."
+            }
+        }
+    }
+
     private fun refreshShop() {
         val stage = Companion.stageFor(store.lifetimeSp)
         findViewById<TextView>(R.id.shopBalance).text =
@@ -108,6 +156,16 @@ class SettingsActivity : AppCompatActivity() {
             } else {
                 "Auto-rotation off — your companion won't change the look. " +
                     "Current look: ${look.name}."
+            }
+
+        findViewById<TextView>(R.id.suggestionStatus).text =
+            if (!store.suggestionsEnabled) {
+                "Weekly suggestions off — your companion won't suggest things."
+            } else if (store.suggestionFrequency == Suggestions.FREQUENCY_DAILY) {
+                "Weekly suggestions on — every day. " + suggestionTimingText()
+            } else {
+                "Weekly suggestions on — a few times a week (Mon, Wed, Fri). " +
+                    suggestionTimingText()
             }
 
         // Hints list for this level. Reading them is free; use Apply on the

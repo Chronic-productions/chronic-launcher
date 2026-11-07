@@ -27,6 +27,10 @@ and evolves as you use it. Dark, minimal style throughout.
   (Smoke → Violet Night → Ember → Frost → Midnight → Forest → Crimson,
   then back around). Free, no SP.
   It announces each change in the companion panel ("New look today…").
+- **Weekly suggestions** (`Suggestions.kt`) — the companion watches how
+  the launcher is actually used (which apps get opened, when) and turns
+  that into little subtle suggestions through the week, matched to its
+  evolution stage. Suggestions only — you confirm before one is applied.
 
 All companion data is small and local (SharedPreferences). No account, no
 cloud sync in v1.
@@ -54,6 +58,27 @@ The companion cycles through seven dark minimal looks:
   The companion only changes the *look*; everything else (fonts, layouts,
   shop unlocks) still needs your confirmation, as in v1.
 
+## Weekly suggestions
+
+The companion watches how the launcher is actually used — which apps get
+opened, when, and which suggestions were applied — and turns that into
+little subtle suggestions through the week. Everything is local
+(SharedPreferences); no account, no cloud.
+
+- **One suggestion per day at most**, a different kind each day: Monday
+  is your morning app offered a dock spot, Wednesday is a layout idea,
+  Friday is a combo (font + icons + layout) once you reach Flare, Sunday
+  is a quiet recap of your week. Suggestions match the companion's
+  evolution stage — short one-liners at Spark, specific at Glow, combos
+  at Flare, sets at Nova, proactive at Zenith.
+- **Suggestions only — you confirm.** Nothing is applied without a tap
+  (look rotation is the one automatic exception). Applying a suggestion
+  earns **+15 SP**, same as applying a hint. Dismissing one costs
+  nothing, and the companion won't nag with the same one again.
+- **Controls** in Companion Settings → Weekly suggestions: on/off toggle,
+  and how often — a few times a week (Mon, Wed, Fri) or every day.
+  Default: on, a few times a week.
+
 ## The companion
 
 | Level | Lifetime SP | Stage | What changes |
@@ -73,6 +98,7 @@ how it talks (terse → helpful → playful → confident).
 | --- | --- |
 | Open the launcher (daily check-in) | +5 per day |
 | Apply a hint the companion suggested | +15 |
+| Apply a suggestion the companion made | +15 |
 | Make a customization change | +10 each |
 | 7-day streak of opening the launcher | +25 bonus |
 | Level up | +50 bonus |
@@ -135,6 +161,7 @@ chronic-launcher/
         │   ├── Companion.kt        # SP, levels, evolution, hints
         │   ├── CompanionStore.kt   # local-only companion data
         │   ├── ThemeRotation.kt    # automatic look rotation (icons + themes)
+        │   ├── Suggestions.kt      # weekly suggestions (usage-based, stage-matched)
         │   └── SettingsActivity.kt # unlock shop + hints screen
         └── res/
             ├── layout/             # activity_main, activity_settings, item_app

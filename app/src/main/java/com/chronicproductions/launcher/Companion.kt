@@ -15,6 +15,9 @@ package com.chronicproductions.launcher
  *   The one exception is look rotation (see ThemeRotation): Justin asked
  *   the companion to change icons and background themes on its own every
  *   few days. Rotation is free and can be turned off in Settings.
+ * - Weekly suggestions (see Suggestions) are usage-based, stage-matched
+ *   hints through the week: one per day at most, a different kind each
+ *   day. Applying one earns +15 SP, same as applying a hint.
  */
 object Companion {
 

@@ -187,6 +187,157 @@ class CompanionStore(context: Context) {
         return next
     }
 
+    // --- Weekly suggestions: local usage tracking ---
+    // Everything is local-only: which apps are opened, when, and which
+    // suggestions were applied. No account, no cloud sync. Counts decay
+    // once they get large, so old habits fade and the companion keeps up
+    // with how the phone is used now.
+
+    var suggestionsEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SUGGESTIONS_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_SUGGESTIONS_ENABLED, value).apply()
+
+    var suggestionFrequency: String
+        get() = prefs.getString(KEY_SUGGESTION_FREQUENCY, Suggestions.DEFAULT_FREQUENCY)
+            ?: Suggestions.DEFAULT_FREQUENCY
+        set(value) = prefs.edit().putString(KEY_SUGGESTION_FREQUENCY, value).apply()
+
+    /** Record one app launch: counts per app, per time of day, and morning apps. */
+    fun recordAppLaunch(packageName: String, label: String, hour: Int = java.time.LocalTime.now().hour) {
+        val safeLabel = label.replace(Regex("[=;,]"), " ").trim().take(40)
+            .ifEmpty { packageName }
+        val apps = parseCountMap(prefs.getString(KEY_USAGE_APPS, null))
+        apps[packageName] = (apps[packageName] ?: 0) + 1
+        val labels = parseLabelMap(prefs.getString(KEY_USAGE_LABELS, null))
+        labels[packageName] = safeLabel
+        val morning = parseCountMap(prefs.getString(KEY_USAGE_MORNING, null))
+        if (hour in 6..11) morning[packageName] = (morning[packageName] ?: 0) + 1
+        val hours = parseCountMap(prefs.getString(KEY_USAGE_HOURS, null))
+        val bucket = when (hour) {
+            in 6..11 -> "morning"
+            in 12..17 -> "afternoon"
+            in 18..23 -> "evening"
+            else -> "night"
+        }
+        hours[bucket] = (hours[bucket] ?: 0) + 1
+
+        // Decay once 200 launches are recorded, so old habits fade.
+        if (apps.values.sum() > 200) {
+            decayCounts(apps)
+            decayCounts(morning)
+            decayCounts(hours)
+        }
+        // Keep only the 10 most-launched apps.
+        val trimmed = apps.entries.sortedByDescending { it.value }.take(10)
+            .associate { it.key to it.value }
+        prefs.edit()
+            .putString(KEY_USAGE_APPS, encodeCountMap(trimmed))
+            .putString(KEY_USAGE_LABELS, encodeLabelMap(labels.filterKeys { it in trimmed }))
+            .putString(KEY_USAGE_MORNING, encodeCountMap(morning.filterKeys { it in trimmed }))
+            .putString(KEY_USAGE_HOURS, encodeCountMap(hours))
+            .apply()
+    }
+
+    private fun decayCounts(map: MutableMap<String, Int>) {
+        val halved = map.mapValues { it.value / 2 }.filterValues { it > 0 }
+        map.clear()
+        map.putAll(halved)
+    }
+
+    private fun parseCountMap(raw: String?): MutableMap<String, Int> {
+        val map = mutableMapOf<String, Int>()
+        raw?.split(";")?.forEach { part ->
+            val eq = part.indexOf('=')
+            if (eq > 0) {
+                val value = part.substring(eq + 1).toIntOrNull()
+                if (value != null && value > 0) map[part.substring(0, eq)] = value
+            }
+        }
+        return map
+    }
+
+    private fun encodeCountMap(map: Map<String, Int>): String =
+        map.entries.joinToString(";") { "${it.key}=${it.value}" }
+
+    private fun parseLabelMap(raw: String?): MutableMap<String, String> {
+        val map = mutableMapOf<String, String>()
+        raw?.split(";")?.forEach { part ->
+            val eq = part.indexOf('=')
+            if (eq > 0) map[part.substring(0, eq)] = part.substring(eq + 1)
+        }
+        return map
+    }
+
+    private fun encodeLabelMap(map: Map<String, String>): String =
+        map.entries.joinToString(";") { "${it.key}=${it.value}" }
+
+    /** Most-launched apps, as (packageName, label) pairs, most first. */
+    fun topApps(limit: Int = 5): List<Pair<String, String>> {
+        val apps = parseCountMap(prefs.getString(KEY_USAGE_APPS, null))
+        val labels = parseLabelMap(prefs.getString(KEY_USAGE_LABELS, null))
+        return apps.entries.sortedByDescending { it.value }.take(limit)
+            .map { it.key to (labels[it.key] ?: it.key) }
+    }
+
+    /** Most-launched app between 6am and noon, or null if none yet. */
+    fun morningApp(): Pair<String, String>? {
+        val morning = parseCountMap(prefs.getString(KEY_USAGE_MORNING, null))
+        val labels = parseLabelMap(prefs.getString(KEY_USAGE_LABELS, null))
+        val top = morning.entries.maxByOrNull { it.value } ?: return null
+        return top.key to (labels[top.key] ?: top.key)
+    }
+
+    /** "morning", "afternoon", "evening" or "night" — whichever has the most launches. */
+    fun busiestTimeOfDay(): String? =
+        parseCountMap(prefs.getString(KEY_USAGE_HOURS, null))
+            .entries.maxByOrNull { it.value }?.key
+
+    fun totalLaunches(): Int =
+        parseCountMap(prefs.getString(KEY_USAGE_APPS, null)).values.sum()
+
+    // --- Dock pins (a suggestion can offer an app a dock spot) ---
+
+    fun dockPins(): List<String> =
+        prefs.getString(KEY_DOCK_PINS, "")?.split(",")?.filter { it.isNotBlank() }
+            ?: emptyList()
+
+    fun pinToDock(packageName: String) {
+        val updated = (listOf(packageName) + dockPins()).distinct().take(4)
+        prefs.edit().putString(KEY_DOCK_PINS, updated.joinToString(",")).apply()
+    }
+
+    fun isDockPinned(packageName: String): Boolean = dockPins().contains(packageName)
+
+    // --- Suggestion history (so the companion never nags the same one) ---
+
+    fun appliedSuggestionIds(): Set<String> =
+        prefs.getStringSet(KEY_APPLIED_SUGGESTIONS, emptySet()) ?: emptySet()
+
+    fun recordSuggestionApplied(id: String) {
+        val updated = appliedSuggestionIds().toMutableSet().apply { add(id) }
+        prefs.edit().putStringSet(KEY_APPLIED_SUGGESTIONS, updated).apply()
+    }
+
+    fun lastSuggestionId(): String? = prefs.getString(KEY_LAST_SUGGESTION_ID, null)
+
+    fun lastSuggestionDate(): String? = prefs.getString(KEY_LAST_SUGGESTION_DATE, null)
+
+    fun markSuggestionShown(id: String, today: String = LocalDate.now().toString()) {
+        prefs.edit()
+            .putString(KEY_LAST_SUGGESTION_ID, id)
+            .putString(KEY_LAST_SUGGESTION_DATE, today)
+            .apply()
+    }
+
+    fun suggestionShownToday(today: String = LocalDate.now().toString()): Boolean =
+        lastSuggestionDate() == today
+
+    /** A suggestion is due today: enabled, a due day for the frequency, not shown yet. */
+    fun canShowSuggestion(today: LocalDate = LocalDate.now()): Boolean =
+        suggestionsEnabled &&
+            Suggestions.dueToday(suggestionFrequency, today) &&
+            !suggestionShownToday(today.toString())
+
     companion object {
         private const val PREFS_NAME = "companion"
         private const val KEY_LIFETIME_SP = "lifetime_sp"
@@ -206,5 +357,15 @@ class CompanionStore(context: Context) {
         private const val KEY_ROTATION_INTERVAL_DAYS = "rotation_interval_days"
         private const val KEY_CURRENT_LOOK = "current_look"
         private const val KEY_LAST_ROTATION_DATE = "last_rotation_date"
+        private const val KEY_SUGGESTIONS_ENABLED = "suggestions_enabled"
+        private const val KEY_SUGGESTION_FREQUENCY = "suggestion_frequency"
+        private const val KEY_USAGE_APPS = "usage_apps"
+        private const val KEY_USAGE_LABELS = "usage_labels"
+        private const val KEY_USAGE_MORNING = "usage_morning"
+        private const val KEY_USAGE_HOURS = "usage_hours"
+        private const val KEY_DOCK_PINS = "dock_pins"
+        private const val KEY_APPLIED_SUGGESTIONS = "applied_suggestions"
+        private const val KEY_LAST_SUGGESTION_ID = "last_suggestion_id"
+        private const val KEY_LAST_SUGGESTION_DATE = "last_suggestion_date"
     }
 }

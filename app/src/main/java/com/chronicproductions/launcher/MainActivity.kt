@@ -17,6 +17,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import java.time.LocalDate
 
 /**
  * Home screen: app grid, dock, and the AI companion panel.
@@ -24,7 +25,9 @@ import androidx.recyclerview.widget.RecyclerView
  *
  * On launch the companion also runs its automatic look rotation
  * (see ThemeRotation): if a new look is due, it applies it on its own
- * and announces it in the companion panel.
+ * and announces it in the companion panel. It also shows one subtle
+ * weekly suggestion (see Suggestions), based on how the phone is
+ * actually used — suggestions only, you confirm before one is applied.
  */
 class MainActivity : AppCompatActivity() {
 
@@ -33,6 +36,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var applyHintButton: Button
     private lateinit var dismissHintButton: Button
     private var currentHint: Companion.Hint? = null
+    private var currentSuggestion: Suggestions.Suggestion? = null
+    private var appCount: Int = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -70,8 +75,13 @@ class MainActivity : AppCompatActivity() {
         applyHintButton = findViewById(R.id.applyHintButton)
         dismissHintButton = findViewById(R.id.dismissHintButton)
 
-        applyHintButton.setOnClickListener { applyCurrentHint() }
+        applyHintButton.setOnClickListener {
+            if (currentSuggestion != null) applyCurrentSuggestion() else applyCurrentHint()
+        }
         dismissHintButton.setOnClickListener {
+            // Dismissing a suggestion records it, so the companion
+            // doesn't nag with the same one again.
+            currentSuggestion?.let { store.markSuggestionShown(it.id) }
             store.markHintShown()
             showHint()
         }
@@ -107,14 +117,28 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupDock() {
-        // Dock: the first four apps, in alphabetical order for v1.
-        val dockApps = loadLaunchableApps().take(4)
+        // Dock: apps the companion pinned there first (from a dock
+        // suggestion), then the first apps in alphabetical order for v1.
+        val allApps = loadLaunchableApps()
+        appCount = allApps.size
+        val pinned = store.dockPins().mapNotNull { pkg ->
+            allApps.firstOrNull { it.activityInfo.packageName == pkg }
+        }
+        val pinnedPackages = pinned.map { it.activityInfo.packageName }.toSet()
+        val rest = allApps.filter { it.activityInfo.packageName !in pinnedPackages }
+        val dockApps = (pinned + rest).take(4)
         val dock = findViewById<RecyclerView>(R.id.dockGrid)
         dock.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
         dock.adapter = AppAdapter(this, dockApps, store.currentLook()) { app -> launchApp(app) }
     }
 
     private fun launchApp(app: ResolveInfo) {
+        // Record the launch locally: the companion learns which apps get
+        // opened and when, so its weekly suggestions match real use.
+        store.recordAppLaunch(
+            app.activityInfo.packageName,
+            app.loadLabel(packageManager).toString()
+        )
         val intent = packageManager.getLaunchIntentForPackage(app.activityInfo.packageName)
         if (intent != null) startActivity(intent)
     }
@@ -195,6 +219,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Today's hint, in the companion panel. First the weekly suggestion
+     * (usage-based, stage-matched, only on due days), then today's hint
+     * from the starter-pack pool, rotated by day of year so it is
+     * different each day. Max one hint per day — never nagging.
+     */
     private fun showHint() {
         val stage = Companion.stageFor(store.lifetimeSp)
         if (!store.canShowHint()) {
@@ -202,10 +232,33 @@ class MainActivity : AppCompatActivity() {
             applyHintButton.visibility = View.GONE
             dismissHintButton.visibility = View.GONE
             currentHint = null
+            currentSuggestion = null
             return
         }
+
+        // Weekly suggestion first: little subtle hints through the week,
+        // based on how the phone is actually used.
+        val suggestion = Suggestions.suggestionFor(store, appCount)
+        if (suggestion != null) {
+            currentSuggestion = suggestion
+            currentHint = null
+            hintText.text = suggestion.text
+            // Info-only suggestions (streak, weekly recap) have nothing
+            // to apply, so only the dismiss button shows.
+            applyHintButton.visibility =
+                if (suggestion.action is Suggestions.Action.None) View.GONE else View.VISIBLE
+            dismissHintButton.visibility = View.VISIBLE
+            return
+        }
+
         val hints = Companion.hintsFor(stage.level, store.currentFont, store.currentIcon)
-        currentHint = hints.firstOrNull()
+            .filter { "hint-daily-${it.id}" != store.lastSuggestionId() }
+        currentSuggestion = null
+        currentHint = if (hints.isEmpty()) {
+            null
+        } else {
+            hints[Math.floorMod(LocalDate.now().dayOfYear, hints.size)]
+        }
         if (currentHint == null) {
             hintText.text = "Your companion has no new hint right now."
             applyHintButton.visibility = View.GONE
@@ -215,6 +268,29 @@ class MainActivity : AppCompatActivity() {
         hintText.text = currentHint!!.text
         applyHintButton.visibility = View.VISIBLE
         dismissHintButton.visibility = View.VISIBLE
+    }
+
+    /** Apply the shown suggestion: +15 SP, and the change it suggested. */
+    private fun applyCurrentSuggestion() {
+        val suggestion = currentSuggestion ?: return
+        store.earn(Companion.SP_APPLY_HINT)
+        when (val action = suggestion.action) {
+            is Suggestions.Action.DockApp -> store.pinToDock(action.packageName)
+            is Suggestions.Action.ApplyFont -> store.currentFont = action.fontName
+            is Suggestions.Action.ApplyIcon -> store.currentIcon = action.iconName
+            is Suggestions.Action.ApplyLayout -> store.currentLayout = action.layoutName
+            is Suggestions.Action.ApplyCombo -> {
+                store.currentFont = action.fontName
+                store.currentIcon = action.iconName
+                store.currentLayout = action.layoutName
+            }
+            Suggestions.Action.None -> { /* info-only: no change to apply */ }
+        }
+        store.recordSuggestionApplied(suggestion.id)
+        store.markSuggestionShown(suggestion.id)
+        store.markHintShown()
+        Toast.makeText(this, "Suggestion applied +${Companion.SP_APPLY_HINT} SP", Toast.LENGTH_SHORT).show()
+        refreshCompanionPanel()
     }
 
     private fun applyCurrentHint() {

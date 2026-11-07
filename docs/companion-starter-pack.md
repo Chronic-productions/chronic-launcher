@@ -6,7 +6,7 @@ A complete v1 design for the launcher's AI companion: skill points, level-up evo
 
 - The companion lives on the home screen and grows as you use the launcher.
 - Core loop: use the launcher → earn skill points → spend points on customization → level up → the companion evolves → its hints get better.
-- The companion suggests; it never changes anything on its own. You always confirm before a change is applied.
+- The companion suggests; it never changes anything on its own. You always confirm before a change is applied. (The one exception is look rotation, which changes icons and background themes on its own every few days.)
 - Default style: near-black background, white and gray text, one accent color. The companion itself is monochrome plus that accent. Small footprint, no clutter.
 
 ## Skill points (SP)
@@ -22,6 +22,7 @@ Two numbers matter, and they are tracked separately:
 | --- | --- |
 | Open the launcher (daily check-in) | +5 per day |
 | Apply a hint the companion suggested | +15 |
+| Apply a suggestion the companion made | +15 |
 | Make a customization change (font, icon pack, theme, layout) | +10 each |
 | 7-day streak of opening the launcher | +25 bonus |
 | Level up | +50 bonus |
@@ -85,6 +86,25 @@ Rules for all hints:
 - "Try this as a set: condensed font, outline icons, and a 5-column grid."
 - "Dark wallpaper, gray text, and one accent color would tie this screen together."
 
+## Weekly suggestions
+
+The companion gives little subtle suggestions through the week, based on
+how the launcher is actually used, and matched to its evolution stage.
+
+- Usage is local only: which apps are opened, when, and which suggestions
+  were applied. No account, no cloud. Old habits fade over time, so the
+  companion keeps up with how the phone is used now.
+- One suggestion per day at most, a different kind each day of the week:
+  your morning app offered a dock spot, a layout idea, a combo, a quiet
+  streak nudge, a weekly recap. Stage-matched: one-liners at Spark,
+  specific at Glow, combos at Flare, sets at Nova, proactive at Zenith.
+- Suggestions are suggestions only — you confirm before one is applied.
+  (Look rotation is the one thing the companion changes on its own.)
+  Applying a suggestion earns +15 SP, same as applying a hint. Dismissing
+  one costs nothing, and the companion won't nag with the same one again.
+- Settings: on/off toggle, and a few times a week (Mon, Wed, Fri, the
+  default) or every day.
+
 ## Data the companion keeps
 
 Small and local. No account, no cloud sync in v1.
@@ -95,6 +115,11 @@ Small and local. No account, no cloud sync in v1.
 - `streak_days` — consecutive days the launcher was opened.
 - `unlocked_items` — fonts, icon packs, themes, layouts owned.
 - `preferences` — what the user already uses and likes, so hints stay relevant.
+- `usage` — which apps are opened and when (top apps, morning app, busiest
+  time of day), so weekly suggestions match real use. Local only, counts
+  fade over time.
+- `suggestion settings` — weekly suggestions on/off, and how often
+  (a few times a week or every day).
 
 ## Out of scope for v1
 

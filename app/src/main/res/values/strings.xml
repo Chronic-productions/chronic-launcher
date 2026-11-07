@@ -20,5 +20,9 @@
     <string name="interval_5_days">Every 5 days</string>
     <string name="interval_7_days">Every 7 days</string>
     <string name="change_look_now">Change my look now — free</string>
+    <string name="suggestions_heading">Weekly suggestions</string>
+    <string name="suggestions_switch">Let my companion suggest things through the week</string>
+    <string name="frequency_few">A few times a week</string>
+    <string name="frequency_daily">Every day</string>
     <string name="back">Back</string>
 </resources>
