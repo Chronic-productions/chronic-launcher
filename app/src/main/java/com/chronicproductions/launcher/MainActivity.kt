@@ -3,7 +3,9 @@ package com.chronicproductions.launcher
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
+import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.View
 import android.widget.Button
@@ -19,6 +21,10 @@ import androidx.recyclerview.widget.RecyclerView
 /**
  * Home screen: app grid, dock, and the AI companion panel.
  * Set this activity as the default Home app to use Chronic Launcher.
+ *
+ * On launch the companion also runs its automatic look rotation
+ * (see ThemeRotation): if a new look is due, it applies it on its own
+ * and announces it in the companion panel.
  */
 class MainActivity : AppCompatActivity() {
 
@@ -49,6 +55,17 @@ class MainActivity : AppCompatActivity() {
             ).show()
         }
 
+        // Automatic look rotation: the companion changes the icons and
+        // background theme on its own when a new look is due. Free, no SP.
+        val rotated = store.rotateIfDue()
+        if (rotated != null) {
+            Toast.makeText(
+                this,
+                "New look: ${rotated.name} — your companion switched things up",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+
         hintText = findViewById(R.id.hintText)
         applyHintButton = findViewById(R.id.applyHintButton)
         dismissHintButton = findViewById(R.id.dismissHintButton)
@@ -69,6 +86,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Re-applies the current look (in case rotation settings or the
+        // "Change my look now" button were used in Settings).
+        setupAppGrid()
+        setupDock()
         refreshCompanionPanel()
     }
 
@@ -82,7 +103,7 @@ class MainActivity : AppCompatActivity() {
         val apps = loadLaunchableApps()
         val grid = findViewById<RecyclerView>(R.id.appGrid)
         grid.layoutManager = GridLayoutManager(this, 4)
-        grid.adapter = AppAdapter(this, apps) { app -> launchApp(app) }
+        grid.adapter = AppAdapter(this, apps, store.currentLook()) { app -> launchApp(app) }
     }
 
     private fun setupDock() {
@@ -90,7 +111,7 @@ class MainActivity : AppCompatActivity() {
         val dockApps = loadLaunchableApps().take(4)
         val dock = findViewById<RecyclerView>(R.id.dockGrid)
         dock.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
-        dock.adapter = AppAdapter(this, dockApps) { app -> launchApp(app) }
+        dock.adapter = AppAdapter(this, dockApps, store.currentLook()) { app -> launchApp(app) }
     }
 
     private fun launchApp(app: ResolveInfo) {
@@ -106,10 +127,14 @@ class MainActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.stageName).text =
             "${stage.name} · Level ${stage.level}"
         findViewById<TextView>(R.id.stageLook).text = stage.look
-        findViewById<TextView>(R.id.spBalance).text =
-            "${store.balanceSp} SP · ${store.lifetimeSp} lifetime"
         findViewById<TextView>(R.id.stagePersonality).text =
             "Personality: ${stage.personality}"
+
+        // Current look drives the background, accent and icon styles.
+        applyLook(store.currentLook())
+
+        findViewById<TextView>(R.id.spBalance).text =
+            "${store.balanceSp} SP · ${store.lifetimeSp} lifetime"
 
         val progress = findViewById<ProgressBar>(R.id.stageProgress)
         val progressText = findViewById<TextView>(R.id.stageProgressText)
@@ -139,6 +164,35 @@ class MainActivity : AppCompatActivity() {
         icon.scaleY = scale
 
         showHint()
+    }
+
+    /**
+     * Applies the current look: background gradient, accent color on the
+     * progress bar and SP balance, and the rotation banner when the
+     * companion changed the look today.
+     */
+    private fun applyLook(look: ThemeRotation.LookTheme) {
+        val background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(
+                Color.parseColor(look.backgroundTopHex),
+                Color.parseColor(look.backgroundBottomHex)
+            )
+        )
+        findViewById<View>(R.id.rootLayout).background = background
+
+        val accent = Color.parseColor(look.accentHex)
+        findViewById<ProgressBar>(R.id.stageProgress).progressTintList =
+            ColorStateList.valueOf(accent)
+        findViewById<TextView>(R.id.spBalance).setTextColor(accent)
+
+        val banner = findViewById<TextView>(R.id.rotationBanner)
+        if (store.rotatedToday()) {
+            banner.text = ThemeRotation.announcement(look)
+            banner.visibility = View.VISIBLE
+        } else {
+            banner.visibility = View.GONE
+        }
     }
 
     private fun showHint() {

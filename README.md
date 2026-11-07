@@ -4,7 +4,9 @@ An Android launcher with an **AI companion** that earns skill points, levels up,
 and evolves as you use it. Dark, minimal style throughout.
 
 > The companion suggests; it never changes anything on its own.
-> You always confirm before a change is applied.
+> You always confirm before a change is applied — except look rotation,
+> which the companion does on its own every few days (free, and you can
+> turn it off in Settings).
 
 ## What is in v1
 
@@ -20,9 +22,33 @@ and evolves as you use it. Dark, minimal style throughout.
   customization hints from the starter pack.
 - **Dark minimal theme** — near-black background, white/gray text, one accent
   color (`#7C6CFF`).
+- **Automatic look rotation** (`ThemeRotation.kt`) — every few days the
+  AI companion changes the icons and background theme **on its own**
+  (Smoke → Violet Night → Ember → Frost, then back around). Free, no SP.
+  It announces each change in the companion panel ("New look today…").
 
 All companion data is small and local (SharedPreferences). No account, no
 cloud sync in v1.
+
+## Automatic look rotation
+
+The companion cycles through four dark minimal looks:
+
+| Look | Icons | Background |
+| --- | --- | --- |
+| Smoke | Monochrome outline, gray | Soft black gradient |
+| Violet Night | Filled, violet accent | Deep night gradient |
+| Ember | Round, warm ember accent | Dark warm gradient |
+| Frost | Square, cool frost accent | Dark blue gradient |
+
+- Default: rotation **on**, every **3 days**. Change it in
+  Companion Settings → Auto-rotation: on/off toggle, and an interval
+  picker (every 2 / 3 / 5 / 7 days).
+- **Change my look now** button in Settings applies the next look
+  immediately — also free.
+- Rotation never costs skill points and never touches your level.
+  The companion only changes the *look*; everything else (fonts, layouts,
+  shop unlocks) still needs your confirmation, as in v1.
 
 ## The companion
 
@@ -104,6 +130,7 @@ chronic-launcher/
         │   ├── AppAdapter.kt       # app grid / dock list
         │   ├── Companion.kt        # SP, levels, evolution, hints
         │   ├── CompanionStore.kt   # local-only companion data
+        │   ├── ThemeRotation.kt    # automatic look rotation (icons + themes)
         │   └── SettingsActivity.kt # unlock shop + hints screen
         └── res/
             ├── layout/             # activity_main, activity_settings, item_app
@@ -114,5 +141,6 @@ chronic-launcher/
 ## Out of scope for v1
 
 - Cloud sync, accounts, or payments.
-- Auto-applying changes without confirmation.
+- Auto-applying anything except look rotation (rotation is the one
+  automatic change, and it can be turned off in Settings).
 - Real font/icon packs (the shop unlocks placeholders; real packs come later).

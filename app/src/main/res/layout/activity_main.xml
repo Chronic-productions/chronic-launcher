@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/rootLayout"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/background"
@@ -109,6 +110,16 @@
                 android:layout_marginStart="8dp"
                 android:text="@string/dismiss_hint" />
         </LinearLayout>
+
+        <!-- Shown when the companion rotated the look today -->
+        <TextView
+            android:id="@+id/rotationBanner"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:textColor="@color/accent"
+            android:textSize="13sp"
+            android:visibility="gone" />
     </LinearLayout>
 
     <Button

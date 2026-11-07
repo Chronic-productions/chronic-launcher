@@ -12,6 +12,9 @@ package com.chronicproductions.launcher
  *   lifetime SP threshold is reached.
  * - The companion suggests; it never changes anything on its own.
  *   You always confirm before a change is applied.
+ *   The one exception is look rotation (see ThemeRotation): Justin asked
+ *   the companion to change icons and background themes on its own every
+ *   few days. Rotation is free and can be turned off in Settings.
  */
 object Companion {
 

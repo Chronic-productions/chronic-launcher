@@ -3,6 +3,7 @@ package com.chronicproductions.launcher
 import android.content.Context
 import android.content.SharedPreferences
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 
 /**
  * Local-only storage for the AI companion.
@@ -133,6 +134,59 @@ class CompanionStore(context: Context) {
         prefs.edit().putString(KEY_LAST_HINT_DATE, today).apply()
     }
 
+    // --- Automatic look rotation (the companion changes icons + background on its own) ---
+    var rotationEnabled: Boolean
+        get() = prefs.getBoolean(KEY_ROTATION_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_ROTATION_ENABLED, value).apply()
+
+    var rotationIntervalDays: Int
+        get() = prefs.getInt(KEY_ROTATION_INTERVAL_DAYS, ThemeRotation.DEFAULT_INTERVAL_DAYS)
+            .let { if (it in ThemeRotation.INTERVAL_OPTIONS_DAYS) it else ThemeRotation.DEFAULT_INTERVAL_DAYS }
+        set(value) = prefs.edit().putInt(KEY_ROTATION_INTERVAL_DAYS, value).apply()
+
+    var currentLookId: String
+        get() = prefs.getString(KEY_CURRENT_LOOK, ThemeRotation.DEFAULT_LOOK_ID)
+            ?: ThemeRotation.DEFAULT_LOOK_ID
+        private set(value) = prefs.edit().putString(KEY_CURRENT_LOOK, value).apply()
+
+    var lastRotationDate: String?
+        get() = prefs.getString(KEY_LAST_ROTATION_DATE, null)
+        private set(value) = prefs.edit().putString(KEY_LAST_ROTATION_DATE, value).apply()
+
+    fun currentLook(): ThemeRotation.LookTheme = ThemeRotation.lookFor(currentLookId)
+
+    /** True if the companion rotated the look today (so MainActivity can announce it). */
+    fun rotatedToday(today: LocalDate = LocalDate.now()): Boolean =
+        lastRotationDate == today.toString()
+
+    /**
+     * Rotate to the next look if it is due. Free — rotation never costs SP.
+     * Returns the new look, or null if rotation is off, not due yet, or this
+     * is the first launch (the starting look is kept and today is recorded).
+     */
+    fun rotateIfDue(today: LocalDate = LocalDate.now()): ThemeRotation.LookTheme? {
+        if (!rotationEnabled) return null
+        val last = lastRotationDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+        if (last == null) {
+            lastRotationDate = today.toString()
+            return null
+        }
+        val daysSince = ChronoUnit.DAYS.between(last, today)
+        if (daysSince < rotationIntervalDays) return null
+        val next = ThemeRotation.nextLook(currentLookId)
+        currentLookId = next.id
+        lastRotationDate = today.toString()
+        return next
+    }
+
+    /** Change the look right now. Free — rotation never costs SP. */
+    fun rotateNow(today: LocalDate = LocalDate.now()): ThemeRotation.LookTheme {
+        val next = ThemeRotation.nextLook(currentLookId)
+        currentLookId = next.id
+        lastRotationDate = today.toString()
+        return next
+    }
+
     companion object {
         private const val PREFS_NAME = "companion"
         private const val KEY_LIFETIME_SP = "lifetime_sp"
@@ -148,5 +202,9 @@ class CompanionStore(context: Context) {
         private const val KEY_LAST_CHECKIN = "last_checkin"
         private const val KEY_LAST_HINT_DATE = "last_hint_date"
         private const val KEY_LAST_BONUS_STAGE = "last_bonus_stage"
+        private const val KEY_ROTATION_ENABLED = "rotation_enabled"
+        private const val KEY_ROTATION_INTERVAL_DAYS = "rotation_interval_days"
+        private const val KEY_CURRENT_LOOK = "current_look"
+        private const val KEY_LAST_ROTATION_DATE = "last_rotation_date"
     }
 }
