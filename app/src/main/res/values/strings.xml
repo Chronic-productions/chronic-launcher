@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Chronic Launcher</string>
+    <string name="settings_title">Companion Settings</string>
+    <string name="apply_hint">Apply hint (+15 SP)</string>
+    <string name="dismiss_hint">Not now</string>
+    <string name="companion_icon_desc">AI companion</string>
+    <string name="app_icon_desc">App icon</string>
+    <string name="current_setup_heading">Current setup</string>
+    <string name="unlock_shop_heading">Unlock shop</string>
+    <string name="hints_heading">Customization hints</string>
+    <string name="buy_font">Font pack — 50 SP</string>
+    <string name="buy_icon">Icon pack — 50 SP</string>
+    <string name="buy_layout">Layout — 75 SP</string>
+    <string name="buy_theme">Theme — 100 SP</string>
+    <string name="back">Back</string>
+</resources>
