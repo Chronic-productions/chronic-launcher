@@ -344,7 +344,7 @@ object Companion {
         ),
         Hint(
             "font-mono",
-            "Mono font for the clock plus a clean sans for app names is a sharp combo.",
+            "Try a mono font for app names — sharp and typewriter-clean on dark.",
             1, "font", "Mono Clock"
         ),
         Hint(
@@ -361,20 +361,15 @@ object Companion {
             1, "icon", "Outline Icons"
         ),
         Hint(
-            "icon-uniform",
-            "One icon pack across the whole drawer looks cleaner than mixed sets.",
-            1, "icon", "Uniform Icons"
+            "icon-square",
+            "Square icons look sharp and technical against a dark background.",
+            1, "icon", "Square Icons"
         ),
         Hint(
             "icon-round",
             "Round icons plus a dark wallpaper looks softer. Square icons look sharper.",
             1, "icon", "Round Icons"
         ),
-        Hint(
-            "icon-matching",
-            "Your icons and your font are clashing — try this icon pack with your current font.",
-            1, "icon", "Matching Icons"
-        )
     )
 
     // Combo hints unlock at level 10 (the Combos perk) and above.
@@ -431,15 +426,26 @@ object Companion {
     }
 
     /** Hints for this level, excluding anything already in use. */
-    fun hintsFor(level: Int, currentFont: String?, currentIcon: String?): List<Hint> {
+    fun hintsFor(
+        level: Int,
+        currentFont: String?,
+        currentIcon: String?,
+        currentLayout: String? = null,
+        currentLookId: String? = null
+    ): List<Hint> {
         val all = FONT_HINTS + ICON_HINTS +
             (if (level >= 10) COMBO_HINTS else emptyList()) +
             MASTER_HINTS.filter { it.minLevel <= level }
         return all.filter { hint ->
             if (hint.minLevel > level) return@filter false
             if (hint.kind == "combo") {
+                // Suppress only when the WHOLE set is applied.
+                // Font+icon matching used to hide combos whose
+                // layout/look part was never applied.
                 val set = comboFor(hint.id)
-                set.font != currentFont || set.icon != currentIcon
+                set.font != currentFont || set.icon != currentIcon ||
+                    (set.layout != null && set.layout != currentLayout) ||
+                    (set.lookId != null && set.lookId != currentLookId)
             } else {
                 hint.about != currentFont && hint.about != currentIcon
             }

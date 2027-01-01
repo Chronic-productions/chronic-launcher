@@ -80,7 +80,9 @@ class HomeAdapter(
             // Mini icons of the first apps inside, real colors so the
             // folder contents are recognizable at a glance.
             holder.miniIcons.removeAllViews()
-            val miniSize = ((if (span >= 5) 16 else 20) * density).toInt()
+            // 5-column: 44dp tile - 12dp padding = 32dp inside;
+            // two 16dp minis + margins (36dp) clipped. 14dp fits.
+            val miniSize = ((if (span >= 5) 14 else 20) * density).toInt()
             val miniMargin = (1 * density).toInt()
             apps.take(4).forEach { app ->
                 val mini = ImageView(context).apply {

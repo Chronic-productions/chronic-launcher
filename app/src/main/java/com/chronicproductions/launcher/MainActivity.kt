@@ -96,9 +96,16 @@ class MainActivity : AppCompatActivity() {
                 showHint()
                 return@setOnClickListener
             }
-            // Dismissing a suggestion records it, so the companion
-            // doesn't nag with the same one again.
-            currentSuggestion?.let { store.markSuggestionShown(it.id) }
+            // Dismissing a suggestion records it for good, so the
+            // companion doesn't nag with the same one again.
+            // Info-only streak/recap are exempt: they refresh as
+            // the streak/top app changes.
+            currentSuggestion?.let {
+                store.markSuggestionShown(it.id)
+                if (it.action !is Suggestions.Action.None) {
+                    store.recordSuggestionDismissed(it.id)
+                }
+            }
             store.markHintShown()
             showHint()
         }
@@ -129,6 +136,17 @@ class MainActivity : AppCompatActivity() {
         if (now - lastPanelActionAt < 600) return false
         lastPanelActionAt = now
         return true
+    }
+
+    /**
+     * Customization SP feedback, once per exact change per day:
+     * flipping between two values must not farm the daily cap.
+     */
+    private fun earnCustomizationOnce(key: String): String {
+        val requested = Companion.customizationSp(store.level())
+        val earned = store.earnOnceToday(key, requested)
+            ?: return "+0 SP — already earned for that today"
+        return store.awardFeedback(requested, earned)
     }
 
     /** Same double-tap guard for Settings/avatar navigation. */
@@ -171,6 +189,8 @@ class MainActivity : AppCompatActivity() {
     private fun checkForUpdate() {
         if (updateCheckInFlight) return
         if (updatePromptedOn == LocalDate.now().toString()) return
+        // "Later" in Settings snoozes today too, not just here.
+        if (UpdateChecker.promptedToday(this)) return
         updateCheckInFlight = true
         UpdateChecker.check(this, force = false) { result ->
             updateCheckInFlight = false
@@ -190,6 +210,7 @@ class MainActivity : AppCompatActivity() {
         if (updatePromptedOn == LocalDate.now().toString()) return
         if (isFinishing || isDestroyed) return
         updatePromptedOn = LocalDate.now().toString()
+        UpdateChecker.markPrompted(this)
         AlertDialog.Builder(this)
             .setTitle("Update available")
             .setMessage(
@@ -323,16 +344,43 @@ class MainActivity : AppCompatActivity() {
             fontName = store.currentFont,
             iconName = store.currentIcon,
             onAppLongClicked = { app ->
-                store.removeFromFolder(app.activityInfo.packageName)
-                // JP took it out on purpose: never re-suggest putting
-                // it back (that was a nag loop and an SP farm).
-                store.dismissFolderSuggestion(app.activityInfo.packageName)
-                dialog.dismiss()
-                Toast.makeText(this, "Removed from ${folder.name}", Toast.LENGTH_SHORT).show()
-                setupAppGrid()
+                // Options, not instant removal: long-pressing a
+                // folder app used to remove it (and permanently
+                // dismiss its folder suggestion) with no undo,
+                // when JP likely wanted to move it.
+                showFolderAppOptionsDialog(app, folder, dialog)
             }
         )
         dialog.show()
+    }
+
+    /** Long-press an app inside a folder: move it, or remove it. */
+    private fun showFolderAppOptionsDialog(
+        app: ResolveInfo,
+        folder: Folders.Folder,
+        folderDialog: AlertDialog
+    ) {
+        val label = app.loadLabel(packageManager).toString()
+        AlertDialog.Builder(this)
+            .setTitle(label)
+            .setItems(arrayOf("Move to another folder…", "Remove from folder")) { _, which ->
+                folderDialog.dismiss()
+                if (which == 0) {
+                    showMoveToFolderDialog(app)
+                } else {
+                    store.removeFromFolder(app.activityInfo.packageName)
+                    // JP took it out on purpose: never re-suggest
+                    // putting it back (nag loop and SP farm).
+                    store.dismissFolderSuggestion(app.activityInfo.packageName)
+                    Toast.makeText(
+                        this, "Removed from ${folder.name}", Toast.LENGTH_SHORT
+                    ).show()
+                    setupAppGrid()
+                    refreshCompanionPanel()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .showTracked()
     }
 
     /** Long-press an app: move it into a folder (or out of one). */
@@ -348,10 +396,10 @@ class MainActivity : AppCompatActivity() {
                     store.folderOf(app.activityInfo.packageName) == folders[which].id
                 val lifetimeBefore = store.lifetimeSp
                 store.assignToFolder(app.activityInfo.packageName, folders[which].id)
-                val requested = Companion.customizationSp(store.level())
-                val earned = if (alreadyThere) 0 else store.earn(requested)
                 val feedback = if (alreadyThere) "already there"
-                    else store.awardFeedback(requested, earned)
+                    else earnCustomizationOnce(
+                        "move:${app.activityInfo.packageName}:${folders[which].id}"
+                    )
                 Toast.makeText(
                     this, "$label → ${folders[which].name} $feedback",
                     Toast.LENGTH_SHORT
@@ -377,77 +425,89 @@ class MainActivity : AppCompatActivity() {
 
     private fun showRenameFolderDialog(folder: Folders.Folder) {
         val input = EditText(this).apply { setText(folder.name) }
-        AlertDialog.Builder(this)
+        // Positive button overridden after show(): AlertDialog
+        // buttons always dismiss, which used to discard the typed
+        // name on a duplicate/empty validation error.
+        val dialog = AlertDialog.Builder(this)
             .setTitle("Rename folder")
             .setView(input)
-            .setPositiveButton("Save") { _, _ ->
-                // Compare the name as it will be stored, so delimiter
-                // renames ("A B" -> "A;B") cannot pay SP repeatedly.
-                val name = store.cleanFolderName(input.text.toString())
-                when {
-                    name.isEmpty() || name == folder.name -> { }
-                    store.folderNameTaken(name, exceptId = folder.id) ->
-                        Toast.makeText(
-                            this, "A folder named $name already exists",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    else -> {
-                        val lifetimeBefore = store.lifetimeSp
-                        store.saveFolder(folder.copy(name = name))
-                        val requested = Companion.customizationSp(store.level())
-                        Toast.makeText(
-                            this, "Folder renamed " +
-                                store.awardFeedback(requested, store.earn(requested)),
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        announceProgress(lifetimeBefore)
-                        setupAppGrid()
-                        refreshCompanionPanel()
-                    }
-                }
-            }
+            .setPositiveButton("Save", null)
             .setNegativeButton("Cancel", null)
             .showTracked()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            // Compare the name as it will be stored, so delimiter
+            // renames ("A B" -> "A;B") cannot pay SP repeatedly.
+            val name = store.cleanFolderName(input.text.toString())
+            when {
+                name == folder.name -> dialog.dismiss()
+                name.isEmpty() -> Toast.makeText(
+                    this, "Give the folder a name first", Toast.LENGTH_SHORT
+                ).show()
+                store.folderNameTaken(name, exceptId = folder.id) ->
+                    Toast.makeText(
+                        this, "A folder named $name already exists",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                else -> {
+                    val lifetimeBefore = store.lifetimeSp
+                    store.saveFolder(folder.copy(name = name))
+                    Toast.makeText(
+                        this, "Folder renamed " +
+                            earnCustomizationOnce(
+                                "rename:${folder.id}:${name.lowercase()}"
+                            ),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    dialog.dismiss()
+                    announceProgress(lifetimeBefore)
+                    setupAppGrid()
+                    refreshCompanionPanel()
+                }
+            }
+        }
     }
 
     private fun showNewFolderDialog() {
         val input = EditText(this).apply { hint = "Folder name" }
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle("New folder")
             .setView(input)
-            .setPositiveButton("Create") { _, _ ->
-                val name = store.cleanFolderName(input.text.toString())
-                when {
-                    name.isEmpty() -> Toast.makeText(
-                        this, "Give the folder a name first", Toast.LENGTH_SHORT
-                    ).show()
-                    store.folderNameTaken(name) -> Toast.makeText(
-                        this, "A folder named $name already exists",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    else -> {
-                        val lifetimeBefore = store.lifetimeSp
-                        val color = Folders.NEW_FOLDER_COLORS[
-                            store.folders().size % Folders.NEW_FOLDER_COLORS.size
-                        ]
-                        val id = "custom-" + name.lowercase()
-                            .replace(Regex("[^a-z0-9]+"), "-").trim('-') +
-                            "-" + System.currentTimeMillis()
-                        store.saveFolder(Folders.Folder(id, name, color))
-                        val requested = Companion.customizationSp(store.level())
-                        Toast.makeText(
-                            this, "Folder created " +
-                                store.awardFeedback(requested, store.earn(requested)),
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        announceProgress(lifetimeBefore)
-                        setupAppGrid()
-                        refreshCompanionPanel()
-                    }
-                }
-            }
+            .setPositiveButton("Create", null)
             .setNegativeButton("Cancel", null)
             .showTracked()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val name = store.cleanFolderName(input.text.toString())
+            when {
+                name.isEmpty() -> Toast.makeText(
+                    this, "Give the folder a name first", Toast.LENGTH_SHORT
+                ).show()
+                store.folderNameTaken(name) -> Toast.makeText(
+                    this, "A folder named $name already exists",
+                    Toast.LENGTH_SHORT
+                ).show()
+                else -> {
+                    val lifetimeBefore = store.lifetimeSp
+                    val color = Folders.NEW_FOLDER_COLORS[
+                        store.folders().size % Folders.NEW_FOLDER_COLORS.size
+                    ]
+                    val id = "custom-" + name.lowercase()
+                        .replace(Regex("[^a-z0-9]+"), "-").trim('-') +
+                        "-" + System.currentTimeMillis()
+                    store.saveFolder(Folders.Folder(id, name, color))
+                    Toast.makeText(
+                        this, "Folder created " +
+                            earnCustomizationOnce(
+                                "folder-create:${name.lowercase()}"
+                            ),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    dialog.dismiss()
+                    announceProgress(lifetimeBefore)
+                    setupAppGrid()
+                    refreshCompanionPanel()
+                }
+            }
+        }
     }
 
     /**
@@ -782,11 +842,10 @@ class MainActivity : AppCompatActivity() {
                     stage.name,
                     CompanionAvatars.Avatar(styleId, colors[which].first)
                 )
-                val requested = Companion.customizationSp(store.level())
                 Toast.makeText(
                     this, "${stage.name} avatar updated" +
-                        if (changed) " " + store.awardFeedback(
-                            requested, store.earn(requested)
+                        if (changed) " " + earnCustomizationOnce(
+                            "avatar:${stage.name}:$styleId:${colors[which].first}"
                         ) else "",
                     Toast.LENGTH_SHORT
                 ).show()
@@ -858,8 +917,17 @@ class MainActivity : AppCompatActivity() {
 
         applyHintButton.text = "Apply hint (+${Companion.applyHintSp(level)} SP)"
 
-        val hints = Companion.hintsFor(level, store.currentFont, store.currentIcon)
-            .filter { "hint-daily-${it.id}" != store.lastSuggestionId() }
+        val hints = Companion.hintsFor(
+            level, store.currentFont, store.currentIcon,
+            store.currentLayout, store.currentLookId
+        ).filter {
+            // IDs are "hint-<id>"; the old "hint-daily-" filter
+            // never matched, so a dismissed hint could return
+            // at once as a plain hint.
+            "hint-${it.id}" != store.lastSuggestionId() &&
+                "hint-${it.id}" !in store.dismissedSuggestionIds() &&
+                "hint-${it.id}" !in store.appliedSuggestionIds()
+        }
         currentSuggestion = null
         currentHint = if (hints.isEmpty()) {
             null
@@ -928,6 +996,7 @@ class MainActivity : AppCompatActivity() {
                 if (set.lookId != null) store.setLook(set.lookId)
             }
         }
+        store.recordSuggestionApplied("hint-${hint.id}")
         store.markHintShown()
         Toast.makeText(this, "Hint applied " +
             store.awardFeedback(requested, earned), Toast.LENGTH_SHORT).show()

@@ -71,12 +71,18 @@ class CompanionStore(context: Context) {
      * Evolution bonuses bypass the cap (see [awardEvolutionBonus]).
      */
     /** SP earned so far today (0 on a new day). */
-    fun earnedToday(today: String = LocalDate.now().toString()): Int =
-        if (prefs.getString(KEY_EARN_DATE, "") == today) {
-            prefs.getInt(KEY_EARNED_TODAY, 0)
-        } else {
-            0
+    fun earnedToday(today: String = LocalDate.now().toString()): Int {
+        val stored = prefs.getString(KEY_EARN_DATE, "")
+        return when {
+            stored == today -> prefs.getInt(KEY_EARNED_TODAY, 0)
+            // Clock moved back (or timezone travel west): a future
+            // earn record means today's cap is already spent.
+            // Returning 0 here let earn() overwrite the future
+            // record and pay the cap again on both dates.
+            stored != null && stored > today -> dailyCap()
+            else -> 0
         }
+    }
 
     /** Today's daily earn cap for the current level. */
     fun dailyCap(): Int = CompanionLogic.dailyEarnCap(level())
@@ -119,6 +125,31 @@ class CompanionStore(context: Context) {
                 .putInt(KEY_EARNED_TODAY, earnedToday + added)
                 .apply()
         }
+        return added
+    }
+
+    /**
+     * Earn customization SP once per [key] per day. Oscillating
+     * between two looks/backgrounds/avatar colors/folder names,
+     * moving one app back and forth, or create/delete/recreate of
+     * the same folder used to pay every time until the daily cap
+     * (20 look flips = the whole 200 SP cap, no net change).
+     * Returns SP added, or null if this exact change already
+     * earned today (the change itself still applies).
+     */
+    fun earnOnceToday(key: String, amount: Int): Int? {
+        val today = LocalDate.now().toString()
+        val awarded = if (prefs.getString(KEY_AWARDED_DATE, null) == today) {
+            prefs.getStringSet(KEY_AWARDED_KEYS, emptySet()) ?: emptySet()
+        } else {
+            emptySet()
+        }
+        if (key in awarded) return null
+        val added = earn(amount, today)
+        prefs.edit()
+            .putString(KEY_AWARDED_DATE, today)
+            .putStringSet(KEY_AWARDED_KEYS, awarded + key)
+            .apply()
         return added
     }
 
@@ -208,6 +239,9 @@ class CompanionStore(context: Context) {
         val last = prefs.getString(KEY_LAST_CHECKIN, null)
             ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
         if (last == today) return 0
+        // Clock moved back: a future check-in already paid and
+        // holds the streak; paying again reset it to 1.
+        if (last != null && last.isAfter(today)) return 0
         val newStreak = when {
             last == null -> 1
             last == today.minusDays(1) -> streakDays + 1
@@ -240,16 +274,27 @@ class CompanionStore(context: Context) {
      * app never re-shows a hint already shared today.
      */
     fun hintsShownToday(today: String = LocalDate.now().toString()): Int {
-        if (prefs.getString(KEY_HINT_COUNT_DATE, null) == today) {
+        val countDate = prefs.getString(KEY_HINT_COUNT_DATE, null)
+        val lastDate = prefs.getString(KEY_LAST_HINT_DATE, null)
+        // Future hint record (clock moved back): do not overwrite
+        // it or hand out a second set of hints for that date.
+        if ((countDate != null && countDate > today) ||
+            (lastDate != null && lastDate > today)
+        ) {
+            return CompanionLogic.maxHintsPerDay(level())
+        }
+        if (countDate == today) {
             return prefs.getInt(KEY_HINT_COUNT, 0)
         }
-        return if (prefs.getString(KEY_LAST_HINT_DATE, null) == today) 1 else 0
+        return if (lastDate == today) 1 else 0
     }
 
     fun canShowHint(today: String = LocalDate.now().toString()): Boolean =
         hintsShownToday(today) < CompanionLogic.maxHintsPerDay(level())
 
     fun markHintShown(today: String = LocalDate.now().toString()) {
+        val countDate = prefs.getString(KEY_HINT_COUNT_DATE, null)
+        if (countDate != null && countDate > today) return
         prefs.edit()
             .putString(KEY_LAST_HINT_DATE, today)
             .putString(KEY_HINT_COUNT_DATE, today)
@@ -261,6 +306,23 @@ class CompanionStore(context: Context) {
     var rotationEnabled: Boolean
         get() = prefs.getBoolean(KEY_ROTATION_ENABLED, true)
         set(value) = prefs.edit().putBoolean(KEY_ROTATION_ENABLED, value).apply()
+
+    /**
+     * Turn rotation on/off from Settings. Turning it back on
+     * stamps today, so a stale last-rotation date from before it
+     * was switched off cannot rotate the look the moment JP
+     * returns home (first-ever enable already waited).
+     */
+    fun setRotationEnabled(enabled: Boolean) {
+        if (enabled && !rotationEnabled) {
+            prefs.edit()
+                .putBoolean(KEY_ROTATION_ENABLED, true)
+                .putString(KEY_LAST_ROTATION_DATE, LocalDate.now().toString())
+                .apply()
+        } else {
+            rotationEnabled = enabled
+        }
+    }
 
     var rotationIntervalDays: Int
         get() = prefs.getInt(KEY_ROTATION_INTERVAL_DAYS, ThemeRotation.DEFAULT_INTERVAL_DAYS)
@@ -340,7 +402,11 @@ class CompanionStore(context: Context) {
      * JP's pick a day later just because the interval had elapsed.
      */
     fun setLook(lookId: String, today: LocalDate = LocalDate.now()) {
-        saveLook(ThemeRotation.lookFor(lookId).id, today, autoRotated = false)
+        val resolved = ThemeRotation.lookFor(lookId).id
+        // Re-picking the current look changes nothing; it must not
+        // silently reset the auto-rotation timer either.
+        if (resolved == currentLookId) return
+        saveLook(resolved, today, autoRotated = false)
     }
 
     // --- Daily backgrounds (code-generated cosmic variants) ---
@@ -655,6 +721,15 @@ class CompanionStore(context: Context) {
         prefs.edit().putStringSet(KEY_APPLIED_SUGGESTIONS, updated).apply()
     }
 
+    /** Suggestions JP dismissed — never offered again (info-only exempt). */
+    fun dismissedSuggestionIds(): Set<String> =
+        prefs.getStringSet(KEY_DISMISSED_SUGGESTIONS, emptySet()) ?: emptySet()
+
+    fun recordSuggestionDismissed(id: String) {
+        val updated = dismissedSuggestionIds().toMutableSet().apply { add(id) }
+        prefs.edit().putStringSet(KEY_DISMISSED_SUGGESTIONS, updated).apply()
+    }
+
     fun lastSuggestionId(): String? = prefs.getString(KEY_LAST_SUGGESTION_ID, null)
 
     fun lastSuggestionDate(): String? = prefs.getString(KEY_LAST_SUGGESTION_DATE, null)
@@ -666,8 +741,11 @@ class CompanionStore(context: Context) {
             .apply()
     }
 
-    fun suggestionShownToday(today: String = LocalDate.now().toString()): Boolean =
-        lastSuggestionDate() == today
+    fun suggestionShownToday(today: String = LocalDate.now().toString()): Boolean {
+        val last = lastSuggestionDate() ?: return false
+        // >= so a future record (clock moved back) is not overwritten.
+        return last >= today
+    }
 
     /** A suggestion is due today: enabled, a due day for the frequency, not shown yet. */
     fun canShowSuggestion(today: LocalDate = LocalDate.now()): Boolean =
@@ -714,5 +792,8 @@ class CompanionStore(context: Context) {
         private const val KEY_APPLIED_SUGGESTIONS = "applied_suggestions"
         private const val KEY_LAST_SUGGESTION_ID = "last_suggestion_id"
         private const val KEY_LAST_SUGGESTION_DATE = "last_suggestion_date"
+        private const val KEY_AWARDED_DATE = "awarded_date"
+        private const val KEY_AWARDED_KEYS = "awarded_keys"
+        private const val KEY_DISMISSED_SUGGESTIONS = "dismissed_suggestions"
     }
 }

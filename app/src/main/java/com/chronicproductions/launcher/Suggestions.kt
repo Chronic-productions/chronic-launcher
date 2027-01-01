@@ -96,13 +96,18 @@ object Suggestions {
         if (!store.canShowSuggestion(today)) return null
         val level = store.level()
         val applied = store.appliedSuggestionIds()
+        val dismissed = store.dismissedSuggestionIds()
         val lastId = store.lastSuggestionId()
         val candidates = candidatesFor(
             today.dayOfWeek, store, level, appCount, today,
             installedPackages, dockPackages
         )
-        return candidates.firstOrNull { it.id !in applied && it.id != lastId }
-            ?: fallbackHint(store, level, today, applied, lastId)
+        // Dismissed means dismissed: only remembering the single
+        // last-shown ID let a rejected suggestion return as soon
+        // as another one overwrote it.
+        return candidates.firstOrNull {
+            it.id !in applied && it.id !in dismissed && it.id != lastId
+        } ?: fallbackHint(store, level, today, applied + dismissed, lastId)
     }
 
     /** One kind of suggestion per day, so the week feels varied. */
@@ -248,7 +253,10 @@ object Suggestions {
     /** A full set: font + icons + layout together. Level 10+; sets from level 15. */
     private fun comboSuggestion(store: CompanionStore, level: Int): Suggestion? {
         if (level < 10) return null
-        if (store.currentFont == "Condensed" && store.currentIcon == "Outline Icons") return null
+        if (store.currentFont == "Condensed" &&
+            store.currentIcon == "Outline Icons" &&
+            store.currentLayout == "5-column grid"
+        ) return null
         val text = if (level >= 15) {
             "Here's a set that fits how you use it: condensed font, outline icons, and a 5-column grid."
         } else {
@@ -289,7 +297,10 @@ object Suggestions {
         kind: String,
         today: LocalDate
     ): Suggestion? {
-        val hints = Companion.hintsFor(level, store.currentFont, store.currentIcon)
+        val hints = Companion.hintsFor(
+                level, store.currentFont, store.currentIcon,
+                store.currentLayout, store.currentLookId
+            )
             .filter { it.kind == kind }
         if (hints.isEmpty()) return null
         val hint = hints[Math.floorMod(today.dayOfYear, hints.size)]
@@ -304,7 +315,10 @@ object Suggestions {
         applied: Set<String>,
         lastId: String?
     ): Suggestion? {
-        val hints = Companion.hintsFor(level, store.currentFont, store.currentIcon)
+        val hints = Companion.hintsFor(
+                level, store.currentFont, store.currentIcon,
+                store.currentLayout, store.currentLookId
+            )
         if (hints.isEmpty()) return null
         // Start at today's rotated hint, but keep looking through the
         // pool instead of giving up if that one was applied/dismissed.

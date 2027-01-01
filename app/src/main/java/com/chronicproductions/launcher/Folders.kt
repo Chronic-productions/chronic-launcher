@@ -77,16 +77,18 @@ object Folders {
         ),
         "music" to listOf(
             "spotify", "music", "soundcloud", "pandora", "tidal", "deezer",
-            "podcast", "radio", "shazam", "bandcamp"
+            "podcast", "podcasts", "pocketcasts", "pocket casts",
+            "iheartradio", "radio", "shazam", "bandcamp"
         ),
         "money" to listOf(
             "bank", "chime", "cash app", "venmo", "paypal", "wallet",
             "coinbase", "robinhood", "finance", "budget", "credit", "zelle",
             // No bare "snap" ("Snap Camera" is not EBT SNAP).
-            "bioLife".lowercase(), "ebt", "ebtedge", "snap ebt", "benefits"
+            "bioLife".lowercase(), "ebt", "ebtedge", "connectebt",
+            "connect ebt", "snap ebt", "benefits"
         ),
         "health" to listOf(
-            "health", "fitness", "mychart", "ambetter", "pharmacy",
+            "health", "fitness", "myfitnesspal", "mychart", "ambetter", "pharmacy",
             "cvs", "walgreens", "doctor", "medical", "workout", "steps",
             "sleep", "meditation", "calm", "headspace", "fitbit", "strava"
         ),
@@ -98,7 +100,7 @@ object Folders {
         ),
         "tools" to listOf(
             "settings", "calculator", "clock", "files", "file manager",
-            "weather", "notes", "flashlight", "scanner", "vpn", "cleaner",
+            "weather", "notes", "flashlight", "scanner", "vpn", "nordvpn", "cleaner",
             "battery", "compass", "converter", "editor", "gallery"
         )
     )
@@ -114,6 +116,11 @@ object Folders {
         val name = label.lowercase()
         val labelWords = name.split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }
         val pkgSegments = pkg.split(".")
+        // Context exceptions before the generic first-match rules:
+        // a police scanner is a tool, not music ("radio"), and
+        // Doctor Who is a game, not health ("doctor").
+        if ("police scanner" in name || "scanner radio" in name) return "tools"
+        if ("doctor who" in name) return "games"
         for ((folderId, needles) in RULES) {
             val hit = needles.any { needle ->
                 when {

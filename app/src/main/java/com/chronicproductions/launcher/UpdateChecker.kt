@@ -28,12 +28,37 @@ object UpdateChecker {
      * API error) from a real "up to date", so a manual check never
      * lies. [update] is null in both of those cases.
      */
-    data class Result(val update: Update?, val failed: Boolean)
+    data class Result(
+        val update: Update?,
+        val failed: Boolean,
+        // A newer release exists but its APK has not attached yet
+        // (the publish flow creates this window every release).
+        // Without this, a manual check in that window lied and
+        // said "up to date".
+        val pending: Boolean = false
+    )
 
     private const val RELEASES_API =
         "https://api.github.com/repos/Chronic-productions/chronic-launcher/releases?per_page=5"
     private const val PREFS = "updates"
     private const val KEY_LAST_CHECK = "last_check_date"
+    private const val KEY_PROMPTED_DATE = "prompted_date"
+
+    /** True if an update prompt already showed today (any screen). */
+    fun promptedToday(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_PROMPTED_DATE, null) == LocalDate.now().toString()
+
+    /**
+     * Record that an update prompt showed today, so tapping
+     * "Later" in Settings does not re-prompt seconds later on
+     * the home screen (and vice versa).
+     */
+    fun markPrompted(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(KEY_PROMPTED_DATE, LocalDate.now().toString())
+            .apply()
+    }
 
     /** Current app version, e.g. "0.1.1" (matches the release tag). */
     fun currentVersion(context: Context): String = try {
@@ -66,7 +91,8 @@ object UpdateChecker {
     fun check(context: Context, force: Boolean, onResult: (Result) -> Unit) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val today = LocalDate.now().toString()
-        if (!force && prefs.getString(KEY_LAST_CHECK, null) == today) {
+        val lastCheck = prefs.getString(KEY_LAST_CHECK, null)
+        if (!force && lastCheck != null && lastCheck >= today) {
             onResult(Result(null, failed = false))
             return
         }
@@ -89,7 +115,8 @@ object UpdateChecker {
             }
             val result = Result(
                 update = fetched.getOrNull()?.first,
-                failed = fetched.isFailure
+                failed = fetched.isFailure,
+                pending = fetched.getOrNull()?.second ?: false
             )
             Handler(Looper.getMainLooper()).post { onResult(result) }
         }

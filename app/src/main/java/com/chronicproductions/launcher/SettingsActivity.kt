@@ -7,6 +7,9 @@ import android.content.Intent
 import android.net.Uri
 import android.graphics.Color
 import android.os.Bundle
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -91,9 +94,18 @@ class SettingsActivity : AppCompatActivity() {
      * Award customization SP for a Settings change and return the
      * feedback text ("+10 SP", or the explicit daily-cap message).
      */
-    private fun earnCustomization(): String {
-        val requested = Companion.customizationSp(store.level())
-        val feedback = store.awardFeedback(requested, store.earn(requested))
+    private fun earnCustomization(key: String? = null): String {
+        val levelBefore = store.level()
+        val requested = Companion.customizationSp(levelBefore)
+        // Once per exact change per day (keyed call sites):
+        // flipping between two values must not farm the cap.
+        val earned = if (key == null) store.earn(requested)
+            else store.earnOnceToday(key, requested)
+        val feedback = if (earned == null) {
+            "+0 SP — already earned for that today"
+        } else {
+            store.awardFeedback(requested, earned)
+        }
         // A stage crossed here still pays its evolution bonus, and
         // the balance/upgrades header never goes stale after an earn.
         val bonus = store.reconcileEvolutionBonus()
@@ -101,10 +113,16 @@ class SettingsActivity : AppCompatActivity() {
         // A stage crossed here unlocks its avatar button at once,
         // not only after leaving and re-entering Settings.
         refreshAvatars()
-        return if (bonus > 0) {
-            "$feedback Evolved into ${store.stage().name}! (+$bonus SP bonus)"
-        } else {
-            feedback
+        return when {
+            bonus > 0 ->
+                "$feedback Evolved into ${store.stage().name}! (+$bonus SP bonus)"
+            // Level-ups/perks earned here used to be silent.
+            store.level() > levelBefore -> {
+                val perk = Companion.PERKS.firstOrNull { it.level == store.level() }
+                val perkText = if (perk != null) " Perk unlocked: ${perk.name}." else ""
+                "$feedback Level up! Level ${store.level()}.$perkText"
+            }
+            else -> feedback
         }
     }
 
@@ -153,6 +171,10 @@ class SettingsActivity : AppCompatActivity() {
             // Never claim "up to date" when the check failed.
             status.text = "Couldn't check for updates — " +
                 "try again when you're online"
+        } else if (update == null && result.pending) {
+            // Newer release exists, APK still attaching: not
+            // "up to date".
+            status.text = "Update publishing — try again in a few minutes"
         } else if (update == null) {
             status.text = "Version ${UpdateChecker.currentVersion(this)} — up to date"
         } else {
@@ -167,7 +189,10 @@ class SettingsActivity : AppCompatActivity() {
                 .setPositiveButton("Download") { _, _ ->
                     UpdateChecker.openDownload(this, update)
                 }
-                .setNegativeButton("Later", null)
+                .setNegativeButton("Later") { _, _ ->
+                    // Snooze today on the home screen too.
+                    UpdateChecker.markPrompted(this)
+                }
                 .show()
         }
     }
@@ -260,7 +285,7 @@ class SettingsActivity : AppCompatActivity() {
         val rotationSwitch = findViewById<Switch>(R.id.rotationSwitch)
         rotationSwitch.isChecked = store.rotationEnabled
         rotationSwitch.setOnCheckedChangeListener { _, checked ->
-            store.rotationEnabled = checked
+            store.setRotationEnabled(checked)
             refreshShop()
         }
 
@@ -322,7 +347,8 @@ class SettingsActivity : AppCompatActivity() {
                         Toast.makeText(
                             this,
                             "Background: your look's background" +
-                                if (changed) " " + earnCustomization() else "",
+                                if (changed) " " +
+                                    earnCustomization("background:look") else "",
                             Toast.LENGTH_SHORT
                         ).show()
                     } else {
@@ -335,7 +361,8 @@ class SettingsActivity : AppCompatActivity() {
                         Toast.makeText(
                             this,
                             "Background: ${variant.name}" +
-                                if (changed) " " + earnCustomization() else "",
+                                if (changed) " " +
+                                    earnCustomization("background:${variant.id}") else "",
                             Toast.LENGTH_SHORT
                         ).show()
                     }
@@ -356,10 +383,13 @@ class SettingsActivity : AppCompatActivity() {
                     looks.map { "${it.name} — ${it.description}" }.toTypedArray()
                 ) { _, which ->
                     val changed = store.currentLookId != looks[which].id
-                    store.setLook(looks[which].id)
+                    // Only on a real change: re-picking the current
+                    // look must not reset the rotation timer.
+                    if (changed) store.setLook(looks[which].id)
                     Toast.makeText(
                         this, "Look: ${looks[which].name}" +
-                            if (changed) " " + earnCustomization() else "",
+                            if (changed) " " +
+                                earnCustomization("look:${looks[which].id}") else "",
                         Toast.LENGTH_SHORT
                     ).show()
                     refreshShop()
@@ -375,8 +405,16 @@ class SettingsActivity : AppCompatActivity() {
         container.removeAllViews()
         for (folder in store.folders()) {
             val button = Button(this).apply {
-                text = "● ${folder.name}"
-                setTextColor(Color.parseColor(folder.colorHex))
+                // Only the dot carries the folder color: dark
+                // folder colors (Samsung navy, Social dark red)
+                // made the whole name unreadable on dark.
+                text = SpannableString("● ${folder.name}").apply {
+                    setSpan(
+                        ForegroundColorSpan(Color.parseColor(folder.colorHex)),
+                        0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                }
+                setTextColor(getColor(R.color.text_primary))
                 setOnClickListener { showFolderEditDialog(folder) }
             }
             container.addView(button)
@@ -424,32 +462,41 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun showRenameFolderDialog(folder: Folders.Folder) {
         val input = EditText(this).apply { setText(folder.name) }
-        AlertDialog.Builder(this)
+        // Positive button overridden after show() so a validation
+        // error keeps the dialog (and the typed name) instead of
+        // AlertDialog's always-dismiss button behavior.
+        val dialog = AlertDialog.Builder(this)
             .setTitle("Rename folder")
             .setView(input)
-            .setPositiveButton("Save") { _, _ ->
-                val name = store.cleanFolderName(input.text.toString())
-                when {
-                    name.isEmpty() || name == folder.name -> { }
-                    store.folderNameTaken(name, exceptId = folder.id) ->
-                        Toast.makeText(
-                            this@SettingsActivity,
-                            "A folder named $name already exists",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    else -> {
-                        store.saveFolder(folder.copy(name = name))
-                        Toast.makeText(
-                            this@SettingsActivity,
-                            "Folder renamed " + earnCustomization(),
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        refreshFolders()
-                    }
-                }
-            }
+            .setPositiveButton("Save", null)
             .setNegativeButton("Cancel", null)
             .show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val name = store.cleanFolderName(input.text.toString())
+            when {
+                name == folder.name -> dialog.dismiss()
+                name.isEmpty() -> Toast.makeText(
+                    this, "Give the folder a name first", Toast.LENGTH_SHORT
+                ).show()
+                store.folderNameTaken(name, exceptId = folder.id) ->
+                    Toast.makeText(
+                        this, "A folder named $name already exists",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                else -> {
+                    store.saveFolder(folder.copy(name = name))
+                    Toast.makeText(
+                        this, "Folder renamed " +
+                            earnCustomization(
+                                "rename:${folder.id}:${name.lowercase()}"
+                            ),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    dialog.dismiss()
+                    refreshFolders()
+                }
+            }
+        }
     }
 
     private fun showFolderColorDialog(folder: Folders.Folder) {
@@ -463,7 +510,9 @@ class SettingsActivity : AppCompatActivity() {
                     store.saveFolder(folder.copy(colorHex = colors[which]))
                     Toast.makeText(
                         this@SettingsActivity,
-                        "Folder color changed " + earnCustomization(),
+                        "Folder color changed " + earnCustomization(
+                            "folder-color:${folder.id}:${colors[which]}"
+                        ),
                         Toast.LENGTH_SHORT
                     ).show()
                 }
@@ -475,40 +524,42 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun showNewFolderDialog() {
         val input = EditText(this).apply { hint = "Folder name" }
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle("New folder")
             .setView(input)
-            .setPositiveButton("Create") { _, _ ->
-                val name = store.cleanFolderName(input.text.toString())
-                when {
-                    name.isEmpty() -> Toast.makeText(
-                        this@SettingsActivity,
-                        "Give the folder a name first", Toast.LENGTH_SHORT
-                    ).show()
-                    store.folderNameTaken(name) -> Toast.makeText(
-                        this@SettingsActivity,
-                        "A folder named $name already exists",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    else -> {
-                        val color = Folders.NEW_FOLDER_COLORS[
-                            store.folders().size % Folders.NEW_FOLDER_COLORS.size
-                        ]
-                        val id = "custom-" + name.lowercase()
-                            .replace(Regex("[^a-z0-9]+"), "-").trim('-') +
-                            "-" + System.currentTimeMillis()
-                        store.saveFolder(Folders.Folder(id, name, color))
-                        Toast.makeText(
-                            this@SettingsActivity,
-                            "Folder created " + earnCustomization(),
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        refreshFolders()
-                    }
-                }
-            }
+            .setPositiveButton("Create", null)
             .setNegativeButton("Cancel", null)
             .show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val name = store.cleanFolderName(input.text.toString())
+            when {
+                name.isEmpty() -> Toast.makeText(
+                    this, "Give the folder a name first", Toast.LENGTH_SHORT
+                ).show()
+                store.folderNameTaken(name) -> Toast.makeText(
+                    this, "A folder named $name already exists",
+                    Toast.LENGTH_SHORT
+                ).show()
+                else -> {
+                    val color = Folders.NEW_FOLDER_COLORS[
+                        store.folders().size % Folders.NEW_FOLDER_COLORS.size
+                    ]
+                    val id = "custom-" + name.lowercase()
+                        .replace(Regex("[^a-z0-9]+"), "-").trim('-') +
+                        "-" + System.currentTimeMillis()
+                    store.saveFolder(Folders.Folder(id, name, color))
+                    Toast.makeText(
+                        this, "Folder created " +
+                            earnCustomization(
+                                "folder-create:${name.lowercase()}"
+                            ),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    dialog.dismiss()
+                    refreshFolders()
+                }
+            }
+        }
     }
 
     /**
@@ -530,7 +581,19 @@ class SettingsActivity : AppCompatActivity() {
                 } else {
                     "${stage.name} — locked, reach Level ${stage.level}"
                 }
-                if (unlocked) setTextColor(Color.parseColor(avatar.colorHex))
+                // Avatar color on the symbol only; a dark avatar
+                // color must not hide the stage name.
+                if (unlocked) {
+                    val label = text.toString()
+                    text = SpannableString(label).apply {
+                        setSpan(
+                            ForegroundColorSpan(Color.parseColor(avatar.colorHex)),
+                            0, label.indexOf(' ').coerceAtLeast(1),
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                        )
+                    }
+                    setTextColor(getColor(R.color.text_primary))
+                }
                 isEnabled = unlocked
                 setOnClickListener { showAvatarStyleDialog(stage) }
             }
@@ -564,7 +627,9 @@ class SettingsActivity : AppCompatActivity() {
                 Toast.makeText(
                     this,
                     "${stage.name} avatar updated" +
-                        if (changed) " " + earnCustomization() else "",
+                        if (changed) " " + earnCustomization(
+                            "avatar:${stage.name}:$styleId:${colors[which].first}"
+                        ) else "",
                     Toast.LENGTH_SHORT
                 ).show()
                 refreshAvatars()
@@ -667,13 +732,35 @@ class SettingsActivity : AppCompatActivity() {
                     suggestionTimingText()
             }
 
+        // Owned packs say so and disable, like upgrades do;
+        // tapping one used to give an ambiguous toast.
+        val packs = listOf(
+            Triple(R.id.buyFontButton, "font-pack", R.string.buy_font),
+            Triple(R.id.buyIconButton, "icon-pack", R.string.buy_icon),
+            Triple(R.id.buyLayoutButton, "layout-pack", R.string.buy_layout),
+            Triple(R.id.buyThemeButton, "theme-pack", R.string.buy_theme)
+        )
+        for ((buttonId, itemId, labelRes) in packs) {
+            val button = findViewById<Button>(buttonId)
+            val owned = store.isUnlocked(itemId)
+            button.text = if (owned) {
+                getString(labelRes) + " — owned"
+            } else {
+                getString(labelRes)
+            }
+            button.isEnabled = !owned
+        }
+
         refreshUpgrades()
 
         // Hints list for this level. Reading them is free; use Apply
         // on the home screen to earn SP for applying one.
         val hintsContainer = findViewById<LinearLayout>(R.id.hintsContainer)
         hintsContainer.removeAllViews()
-        for (hint in Companion.hintsFor(level, store.currentFont, store.currentIcon)) {
+        for (hint in Companion.hintsFor(
+            level, store.currentFont, store.currentIcon,
+            store.currentLayout, store.currentLookId
+        )) {
             val view = TextView(this).apply {
                 text = "• ${hint.text}"
                 setTextColor(getColor(R.color.text_secondary))
