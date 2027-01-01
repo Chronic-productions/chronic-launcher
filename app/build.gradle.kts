@@ -60,7 +60,7 @@ android {
 
     sourceSets {
         getByName("main") {
-            res.srcDir(iconResDir)
+            res.srcDir(iconResDir.get().asFile)
         }
     }
 }
