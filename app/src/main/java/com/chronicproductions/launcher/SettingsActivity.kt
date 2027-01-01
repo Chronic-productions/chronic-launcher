@@ -1,5 +1,8 @@
 package com.chronicproductions.launcher
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.Color
 import android.os.Bundle
 import android.widget.Button
@@ -36,12 +39,30 @@ class SettingsActivity : AppCompatActivity() {
         refreshFolders()
         refreshAvatars()
         setupSuggestionControls()
+        setupSupportButton()
 
         findViewById<Button>(R.id.backButton).setOnClickListener { finish() }
         setupShopButton(R.id.buyFontButton, Companion.UnlockType.FONT_PACK, "font-pack")
         setupShopButton(R.id.buyIconButton, Companion.UnlockType.ICON_PACK, "icon-pack")
         setupShopButton(R.id.buyLayoutButton, Companion.UnlockType.LAYOUT, "layout-pack")
         setupShopButton(R.id.buyThemeButton, Companion.UnlockType.THEME, "theme-pack")
+    }
+
+    /**
+     * Support / Donate: copies JP's $ChimeSign so it can be pasted
+     * into Pay Anyone search in the Chime app. Chime has no public
+     * pay-me URL, so copy-to-clipboard is the reliable route.
+     */
+    private fun setupSupportButton() {
+        findViewById<Button>(R.id.supportButton).setOnClickListener {
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("ChimeSign", "\$chronicup"))
+            Toast.makeText(
+                this,
+                "Copied \$chronicup — paste it into Pay in the Chime app",
+                Toast.LENGTH_LONG
+            ).show()
+        }
     }
 
     private fun setupShopButton(buttonId: Int, type: Companion.UnlockType, itemId: String) {
