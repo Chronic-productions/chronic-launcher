@@ -3,6 +3,8 @@ package com.chronicproductions.launcher
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.graphics.Color
 import android.os.Bundle
 import android.widget.Button
@@ -62,6 +64,21 @@ class SettingsActivity : AppCompatActivity() {
                 "Copied \$chronicup — paste it into Pay in the Chime app",
                 Toast.LENGTH_LONG
             ).show()
+        }
+        findViewById<Button>(R.id.contactButton).setOnClickListener {
+            val intent = Intent(Intent.ACTION_SENDTO).apply {
+                data = Uri.parse("mailto:jpkosinski004@gmail.com")
+                putExtra(Intent.EXTRA_SUBJECT, "Chronic Launcher feedback")
+            }
+            try {
+                startActivity(intent)
+            } catch (e: Exception) {
+                Toast.makeText(
+                    this,
+                    "No email app found — write to jpkosinski004@gmail.com",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
         }
     }
 

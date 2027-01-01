@@ -216,6 +216,9 @@ you can tip on Chime: **$chronicup** (open the Chime app → Pay → search
 $chronicup). There's also a Support / Donate button in the app's Settings
 that copies the $ChimeSign for you. Thank you!
 
+Questions, bugs, or ideas? Email **jpkosinski004@gmail.com** (there's also a
+Contact / Email button in the app's Settings).
+
 ## Out of scope for v1
 
 - Cloud sync, accounts, or payments.

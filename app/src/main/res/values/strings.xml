@@ -37,5 +37,7 @@
     <string name="support_heading">Support / Donate</string>
     <string name="support_status">Chronic Launcher is free. If it made your phone cooler, you can tip the developer on Chime: $chronicup. Tap to copy the $ChimeSign, then paste it into Pay in the Chime app.</string>
     <string name="support_button">Copy $chronicup on Chime</string>
+    <string name="contact_status">Questions, bugs, or ideas? Email jpkosinski004@gmail.com.</string>
+    <string name="contact_button">Email jpkosinski004@gmail.com</string>
     <string name="back">Back</string>
 </resources>
