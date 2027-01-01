@@ -101,6 +101,7 @@ class CompanionStore(context: Context) {
     }
 
     fun earn(amount: Int, today: String = LocalDate.now().toString()): Int {
+        if (amount <= 0) return 0
         val earnedToday = earnedToday(today)
         val room = (CompanionLogic.dailyEarnCap(level()) - earnedToday).coerceAtLeast(0)
         val added = amount.coerceAtMost(room)
@@ -122,13 +123,23 @@ class CompanionStore(context: Context) {
      * this stage's bonus was already paid.
      */
     fun awardEvolutionBonus(stageLevel: Int): Int {
-        val lastAwarded = prefs.getInt(KEY_LAST_BONUS_STAGE, 0)
-        if (stageLevel <= lastAwarded) return 0
-        val bonus = CompanionLogic.evolutionBonus(stageLevel)
-        lifetimeSp += bonus
-        balanceSp += bonus
-        prefs.edit().putInt(KEY_LAST_BONUS_STAGE, stageLevel).apply()
-        return bonus
+        // Pay every stage bonus up to [stageLevel] that has not been
+        // paid yet, so jumping more than one stage at once (or a
+        // bonus itself crossing the next stage) never skips a bonus.
+        var lastAwarded = prefs.getInt(KEY_LAST_BONUS_STAGE, 0)
+        var total = 0
+        for (stage in CompanionLogic.STAGES) {
+            if (stage.level in (lastAwarded + 1)..stageLevel && stage.level > 1) {
+                total += CompanionLogic.evolutionBonus(stage.level)
+                lastAwarded = stage.level
+            }
+        }
+        if (total > 0) {
+            lifetimeSp += total
+            balanceSp += total
+            prefs.edit().putInt(KEY_LAST_BONUS_STAGE, lastAwarded).apply()
+        }
+        return total
     }
 
     /** Spend SP on an unlock. Spending never lowers your level. */
@@ -161,7 +172,8 @@ class CompanionStore(context: Context) {
      */
     fun dailyCheckIn(today: LocalDate = LocalDate.now()): Int {
         val todayStr = today.toString()
-        val last = prefs.getString(KEY_LAST_CHECKIN, null)?.let(LocalDate::parse)
+        val last = prefs.getString(KEY_LAST_CHECKIN, null)
+            ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
         if (last == today) return 0
         streakDays = when {
             last == null -> 1
@@ -217,9 +229,14 @@ class CompanionStore(context: Context) {
             // (Jan 1, 2027), so existing installs still on the old smoke
             // default switch to gold once. Rotation works normally after.
             if (!prefs.getBoolean(KEY_GOLD_DEFAULT_APPLIED, false)) {
-                prefs.edit().putBoolean(KEY_GOLD_DEFAULT_APPLIED, true)
-                    .putString(KEY_CURRENT_LOOK, ThemeRotation.DEFAULT_LOOK_ID)
-                    .apply()
+                // Only move installs still on the old smoke default;
+                // a look JP picked himself is never overridden.
+                val existing = prefs.getString(KEY_CURRENT_LOOK, null)
+                val editor = prefs.edit().putBoolean(KEY_GOLD_DEFAULT_APPLIED, true)
+                if (existing == null || existing == "smoke") {
+                    editor.putString(KEY_CURRENT_LOOK, ThemeRotation.DEFAULT_LOOK_ID)
+                }
+                editor.apply()
             }
             return prefs.getString(KEY_CURRENT_LOOK, ThemeRotation.DEFAULT_LOOK_ID)
                 ?: ThemeRotation.DEFAULT_LOOK_ID
@@ -445,7 +462,11 @@ class CompanionStore(context: Context) {
             .split(";").filter { it.count { c -> c == '|' } >= 2 }
             .map {
                 val parts = it.split("|")
-                Folders.Folder(parts[0], parts[1], parts[2])
+                Folders.Folder(
+                    parts[0], parts[1],
+                    if (parts[2].matches(Regex("#[0-9A-Fa-f]{6}"))) parts[2]
+                    else "#5D6D7E"
+                )
             }
         val byId = (Folders.DEFAULTS + custom).associateBy { it.id }
         val order = Folders.DEFAULTS.map { it.id } +
@@ -454,8 +475,17 @@ class CompanionStore(context: Context) {
     }
 
     fun saveFolder(folder: Folders.Folder) {
-        val custom = folders().filter { it.id == folder.id || it !in Folders.DEFAULTS }
-            .associateBy { it.id } + (folder.id to folder)
+        // Names/colors are stored delimiter-separated; strip the
+        // delimiters so a name like "Fun;Games|2" cannot corrupt
+        // the folder list (which would orphan its apps).
+        val safe = folder.copy(
+            name = folder.name.replace(Regex("[;|=]"), " ").trim()
+                .ifEmpty { "Folder" },
+            colorHex = if (folder.colorHex.matches(Regex("#[0-9A-Fa-f]{6}")))
+                folder.colorHex else "#5D6D7E"
+        )
+        val custom = folders().filter { it.id == safe.id || it !in Folders.DEFAULTS }
+            .associateBy { it.id } + (safe.id to safe)
         // Keep only folders that differ from (or aren't) defaults.
         val toStore = custom.values.filter { f ->
             Folders.DEFAULTS.firstOrNull { it.id == f.id } != f
@@ -479,8 +509,11 @@ class CompanionStore(context: Context) {
         val entry = saved.split(";").firstOrNull { it.startsWith("$stageName=") }
             ?.substringAfter("=")
         if (entry != null && entry.contains("|")) {
+            val color = entry.substringAfter("|")
             return CompanionAvatars.Avatar(
-                entry.substringBefore("|"), entry.substringAfter("|")
+                entry.substringBefore("|"),
+                if (color.matches(Regex("#[0-9A-Fa-f]{6}"))) color
+                else CompanionAvatars.defaultFor(stageName).colorHex
             )
         }
         return CompanionAvatars.defaultFor(stageName)

@@ -64,10 +64,15 @@ object UpdateChecker {
             onResult(null)
             return
         }
-        prefs.edit().putString(KEY_LAST_CHECK, today).apply()
         val current = currentVersion(context)
         Executors.newSingleThreadExecutor().execute {
-            val update = runCatching { fetchLatest(current) }.getOrNull()
+            // Only a successful check counts for the once-a-day
+            // throttle; offline failures retry next launch.
+            val result = runCatching { fetchLatest(current) }
+            if (result.isSuccess) {
+                prefs.edit().putString(KEY_LAST_CHECK, today).apply()
+            }
+            val update = result.getOrNull()
             Handler(Looper.getMainLooper()).post { onResult(update) }
         }
     }
@@ -78,32 +83,42 @@ object UpdateChecker {
         connection.setRequestProperty("User-Agent", "chronic-launcher")
         connection.connectTimeout = 8000
         connection.readTimeout = 8000
-        if (connection.responseCode != 200) return null
+        if (connection.responseCode != 200) {
+            throw IllegalStateException("GitHub API ${connection.responseCode}")
+        }
         val body = connection.inputStream.bufferedReader().use { it.readText() }
         val releases = JSONArray(body)
+        var best: Update? = null
         for (i in 0 until releases.length()) {
             val release = releases.getJSONObject(i)
             if (release.optBoolean("draft")) continue
             val tag = release.optString("tag_name")
             if (tag.isEmpty() || !isNewer(tag, current)) continue
+            if (best != null && !isNewer(tag, best.tag)) continue
             val assets = release.optJSONArray("assets") ?: continue
             for (j in 0 until assets.length()) {
                 val asset = assets.getJSONObject(j)
                 if (asset.optString("name").endsWith(".apk")) {
-                    return Update(
+                    best = Update(
                         tag = tag,
                         apkUrl = asset.optString("browser_download_url"),
                         releaseUrl = release.optString("html_url")
                     )
+                    break
                 }
             }
         }
-        return null
+        return best
     }
 
     /** Open the APK download in the browser (Android installs from there). */
     fun openDownload(context: Context, update: Update) {
         val url = update.apkUrl.ifEmpty { update.releaseUrl }
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        if (url.isEmpty()) return
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (e: Exception) {
+            // No browser available; nothing safe to fall back to.
+        }
     }
 }

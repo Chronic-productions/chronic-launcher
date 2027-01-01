@@ -99,8 +99,24 @@ object Folders {
     fun suggestFolderId(packageName: String, label: String): String? {
         val pkg = packageName.lowercase()
         val name = label.lowercase()
+        val labelWords = name.split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }
+        val pkgSegments = pkg.split(".")
         for ((folderId, needles) in RULES) {
-            if (needles.any { pkg.contains(it) || name.contains(it) }) return folderId
+            val hit = needles.any { needle ->
+                when {
+                    // Package fragments ("com.google.") and phrases
+                    // ("google drive") match as substrings.
+                    needle.contains(".") || needle.contains(" ") ->
+                        pkg.contains(needle) || name.contains(needle)
+                    // Single words must match a whole label word or a
+                    // whole package segment, so "word" does not claim
+                    // Password Manager, "git" does not claim Digital,
+                    // and "snap" does not claim Snapseed.
+                    else -> needle in labelWords || needle in pkgSegments ||
+                        pkgSegments.any { it.startsWith(needle) && needle.length >= 5 }
+                }
+            }
+            if (hit) return folderId
         }
         return null
     }

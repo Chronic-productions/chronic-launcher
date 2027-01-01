@@ -99,6 +99,7 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<Button>(R.id.checkUpdatesButton).setOnClickListener {
             status.text = "Checking for updates…"
             UpdateChecker.check(this, force = true) { update ->
+                if (isFinishing || isDestroyed) return@check
                 if (update == null) {
                     status.text = "Version ${UpdateChecker.currentVersion(this)} — up to date"
                 } else {
@@ -260,12 +261,15 @@ class SettingsActivity : AppCompatActivity() {
             AlertDialog.Builder(this)
                 .setTitle("Fixed background")
                 .setItems(variants.map { it.name }.toTypedArray()) { _, which ->
+                    val changed = store.dailyBackgroundEnabled ||
+                        store.fixedBackgroundId != variants[which].id
                     store.fixedBackgroundId = variants[which].id
                     store.dailyBackgroundEnabled = false
                     bgSwitch.isChecked = false
                     Toast.makeText(
                         this,
-                        "Background: ${variants[which].name} " + earnCustomization(),
+                        "Background: ${variants[which].name}" +
+                            if (changed) " " + earnCustomization() else "",
                         Toast.LENGTH_SHORT
                     ).show()
                     refreshShop()
@@ -284,9 +288,11 @@ class SettingsActivity : AppCompatActivity() {
                 .setItems(
                     looks.map { "${it.name} — ${it.description}" }.toTypedArray()
                 ) { _, which ->
+                    val changed = store.currentLookId != looks[which].id
                     store.setLook(looks[which].id)
                     Toast.makeText(
-                        this, "Look: ${looks[which].name} " + earnCustomization(),
+                        this, "Look: ${looks[which].name}" +
+                            if (changed) " " + earnCustomization() else "",
                         Toast.LENGTH_SHORT
                     ).show()
                     refreshShop()
@@ -438,13 +444,17 @@ class SettingsActivity : AppCompatActivity() {
         AlertDialog.Builder(this)
             .setTitle("${stage.name} avatar color")
             .setItems(colors.map { it.second }.toTypedArray()) { _, which ->
+                val current = store.avatarFor(stage.name)
+                val changed = current.styleId != styleId ||
+                    current.colorHex != colors[which].first
                 store.saveAvatar(
                     stage.name,
                     CompanionAvatars.Avatar(styleId, colors[which].first)
                 )
                 Toast.makeText(
                     this,
-                    "${stage.name} avatar updated " + earnCustomization(),
+                    "${stage.name} avatar updated" +
+                        if (changed) " " + earnCustomization() else "",
                     Toast.LENGTH_SHORT
                 ).show()
                 refreshAvatars()

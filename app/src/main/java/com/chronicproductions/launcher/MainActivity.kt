@@ -110,7 +110,7 @@ class MainActivity : AppCompatActivity() {
     /** Once-a-day update check; prompts only when a newer release exists. */
     private fun checkForUpdate() {
         UpdateChecker.check(this, force = false) { update ->
-            if (update != null && !isFinishing) {
+            if (update != null && !isFinishing && !isDestroyed) {
                 AlertDialog.Builder(this)
                     .setTitle("Update available")
                     .setMessage(
@@ -148,7 +148,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun loadLaunchableApps(): List<ResolveInfo> {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        // One entry per package: apps with several launcher
+        // activities otherwise show up duplicated in grid/dock.
         return packageManager.queryIntentActivities(intent, PackageManager.MATCH_ALL)
+            .distinctBy { it.activityInfo.packageName }
             .sortedBy { it.loadLabel(packageManager).toString().lowercase() }
     }
 
@@ -159,7 +162,12 @@ class MainActivity : AppCompatActivity() {
         val folderItems = store.folders().map { folder ->
             folder to apps.filter { assignments[it.activityInfo.packageName] == folder.id }
         }
-        val loose = apps.filter { assignments[it.activityInfo.packageName] == null }
+        // Apps assigned to a folder that no longer exists count as
+        // loose, so they can never disappear from the home screen.
+        val knownFolderIds = folderItems.map { it.first.id }.toSet()
+        val loose = apps.filter {
+            assignments[it.activityInfo.packageName] !in knownFolderIds
+        }
         val grid = findViewById<RecyclerView>(R.id.appGrid)
         grid.layoutManager = GridLayoutManager(this, 4)
         grid.adapter = HomeAdapter(
@@ -299,6 +307,8 @@ class MainActivity : AppCompatActivity() {
      * Google, Meta apps to Meta, etc.), not previously dismissed.
      */
     private fun nextFolderSuggestion(): Pair<ResolveInfo, Folders.Folder>? {
+        // The Settings suggestions toggle covers these too.
+        if (!store.suggestionsEnabled) return null
         val assignments = store.folderAssignments()
         val dismissed = store.dismissedFolderSuggestions()
         val foldersById = store.folders().associateBy { it.id }
@@ -342,7 +352,10 @@ class MainActivity : AppCompatActivity() {
             allApps.firstOrNull { it.activityInfo.packageName == pkg }
         }
         val pinnedPackages = pinned.map { it.activityInfo.packageName }.toSet()
-        val rest = allApps.filter { it.activityInfo.packageName !in pinnedPackages }
+        val rest = allApps.filter {
+            it.activityInfo.packageName !in pinnedPackages &&
+                it.activityInfo.packageName != packageName
+        }
         val dockApps = (pinned + rest).take(4)
         val dock = findViewById<RecyclerView>(R.id.dockGrid)
         dock.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
@@ -357,7 +370,15 @@ class MainActivity : AppCompatActivity() {
             app.loadLabel(packageManager).toString()
         )
         val intent = packageManager.getLaunchIntentForPackage(app.activityInfo.packageName)
-        if (intent != null) startActivity(intent)
+        try {
+            if (intent != null) startActivity(intent)
+            else Toast.makeText(this, "Can't open that app", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            // App uninstalled/disabled between loading the grid and tapping.
+            Toast.makeText(this, "Can't open that app", Toast.LENGTH_SHORT).show()
+            setupAppGrid()
+            setupDock()
+        }
     }
 
     /**
@@ -368,9 +389,15 @@ class MainActivity : AppCompatActivity() {
     private fun announceProgress(lifetimeBefore: Int) {
         val levelBefore = Companion.levelFor(lifetimeBefore)
         val stageBefore = Companion.stageFor(lifetimeBefore)
-        val stageAfter = store.stage()
+        var stageAfter = store.stage()
         if (stageAfter.level > stageBefore.level) {
-            val bonus = store.awardEvolutionBonus(stageAfter.level)
+            var bonus = store.awardEvolutionBonus(stageAfter.level)
+            // The bonus itself can cross the next stage; keep paying
+            // and announcing until the stage settles.
+            while (store.stage().level > stageAfter.level) {
+                stageAfter = store.stage()
+                bonus += store.awardEvolutionBonus(stageAfter.level)
+            }
             val bonusText = if (bonus > 0) " (+$bonus SP bonus)" else ""
             Toast.makeText(
                 this,
@@ -531,14 +558,19 @@ class MainActivity : AppCompatActivity() {
         AlertDialog.Builder(this)
             .setTitle("${stage.name} avatar color")
             .setItems(colors.map { it.second }.toTypedArray()) { _, which ->
+                val current = store.avatarFor(stage.name)
+                val changed = current.styleId != styleId ||
+                    current.colorHex != colors[which].first
                 store.saveAvatar(
                     stage.name,
                     CompanionAvatars.Avatar(styleId, colors[which].first)
                 )
                 val requested = Companion.customizationSp(store.level())
                 Toast.makeText(
-                    this, "${stage.name} avatar updated " +
-                        store.awardFeedback(requested, store.earn(requested)),
+                    this, "${stage.name} avatar updated" +
+                        if (changed) " " + store.awardFeedback(
+                            requested, store.earn(requested)
+                        ) else "",
                     Toast.LENGTH_SHORT
                 ).show()
                 refreshCompanionPanel()
