@@ -26,7 +26,9 @@ class HomeAdapter(
     private val onAppClicked: (ResolveInfo) -> Unit,
     private val onAppLongClicked: (ResolveInfo) -> Unit,
     private val onFolderClicked: (Folders.Folder, List<ResolveInfo>) -> Unit,
-    private val onFolderLongClicked: (Folders.Folder) -> Unit
+    private val onFolderLongClicked: (Folders.Folder) -> Unit,
+    private val fontName: String? = null,
+    private val iconName: String? = null
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     private class FolderHolder(view: View) : RecyclerView.ViewHolder(view) {
@@ -58,6 +60,7 @@ class HomeAdapter(
         if (holder is FolderHolder) {
             val (folder, apps) = folders[position]
             holder.label.text = folder.name
+            holder.label.typeface = AppAdapter.typefaceFor(fontName)
             holder.tile.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = 28f
@@ -88,9 +91,12 @@ class HomeAdapter(
             val pm = context.packageManager
             holder.icon.setImageDrawable(app.loadIcon(pm))
             // Reuse the gold-on-black (or current look) icon treatment.
-            AppAdapter(context, listOf(app), look, onAppClicked)
-                .applyIconStylePublic(holder.icon)
+            AppAdapter(
+                context, listOf(app), look, onAppClicked,
+                fontName = fontName, iconName = iconName
+            ).applyIconStylePublic(holder.icon)
             holder.label.text = app.loadLabel(pm)
+            holder.label.typeface = AppAdapter.typefaceFor(fontName)
             holder.label.setTextColor(
                 if (look.id == "gold") Color.parseColor("#D4AF37") else Color.WHITE
             )

@@ -38,20 +38,28 @@ object Folders {
     // Google like JP's layout, Dev before Tools, etc.).
     private val RULES: List<Pair<String, List<String>>> = listOf(
         "google" to listOf(
-            "com.google.", "gmail", "youtube", "google drive", "google photos",
+            "com.google.", "com.android.chrome", "com.android.vending",
+            "gmail", "youtube", "chrome", "play store",
+            "google drive", "google photos",
             "google maps", "google calendar", "google chrome", "google play",
             "google docs", "google sheets", "google meet", "google home",
             "google wallet", "google news", "google keep", "google translate"
         ),
         "meta" to listOf(
-            "com.facebook.", "com.instagram.", "com.whatsapp",
-            "facebook", "instagram", "messenger", "whatsapp", "threads",
-            "meta ai", "meta quest", "horizon"
+            // No bare "messenger" needle: Telegram's package segment
+            // is "messenger" and it belongs in Social. Facebook
+            // Messenger still matches via com.facebook. / the phrase.
+            "com.facebook.", "com.instagram.", "com.whatsapp.",
+            "facebook", "instagram", "facebook messenger", "whatsapp",
+            "threads", "meta ai", "meta quest", "meta horizon"
         ),
         "microsoft" to listOf(
+            // No bare word/excel/teams/edge: "Word Search" is a game,
+            // not Microsoft. The phrases still catch the real apps.
             "com.microsoft.", "microsoft", "outlook", "onedrive",
-            "teams", "word", "excel", "powerpoint", "onenote",
-            "copilot", "edge", "xbox"
+            "microsoft teams", "microsoft word", "microsoft excel",
+            "microsoft edge", "powerpoint", "onenote",
+            "copilot", "xbox"
         ),
         "samsung" to listOf(
             "com.samsung.", "com.sec.", "samsung", "galaxy store",
@@ -64,24 +72,27 @@ object Folders {
         ),
         "social" to listOf(
             "tiktok", "snapchat", "telegram", "pinterest", "twitter",
-            "reddit", "discord", "signal", "onlyfans", "chaturbate", "twitch"
+            "reddit", "discord", "signal", "onlyfans", "chaturbate",
+            "twitch", "bluesky"
         ),
         "music" to listOf(
             "spotify", "music", "soundcloud", "pandora", "tidal", "deezer",
-            "audio", "podcast", "radio", "shazam", "bandcamp"
+            "podcast", "radio", "shazam", "bandcamp"
         ),
         "money" to listOf(
             "bank", "chime", "cash app", "venmo", "paypal", "wallet",
             "coinbase", "robinhood", "finance", "budget", "credit", "zelle",
-            "bioLife".lowercase(), "ebt", "snap", "benefits"
+            // No bare "snap" ("Snap Camera" is not EBT SNAP).
+            "bioLife".lowercase(), "ebt", "ebtedge", "snap ebt", "benefits"
         ),
         "health" to listOf(
             "health", "fitness", "mychart", "ambetter", "pharmacy",
             "cvs", "walgreens", "doctor", "medical", "workout", "steps",
-            "sleep", "meditation", "calm", "headspace"
+            "sleep", "meditation", "calm", "headspace", "fitbit", "strava"
         ),
         "games" to listOf(
-            "game", "starcraft", "minecraft", "roblox", "fortnite",
+            "game", "games", "epic games", "starcraft", "minecraft",
+            "roblox", "fortnite",
             "candy crush", "pokemon", "chess", "solitaire", "steam",
             "playstation", "nintendo", "clash", "puzzle"
         ),
@@ -96,6 +107,8 @@ object Folders {
      * Which folder the companion would put this app in, or null if it
      * has no good guess (then it stays loose until JP moves it).
      */
+    private val PREFIX_STEMS = setOf("minecraft", "pokemon")
+
     fun suggestFolderId(packageName: String, label: String): String? {
         val pkg = packageName.lowercase()
         val name = label.lowercase()
@@ -110,10 +123,15 @@ object Folders {
                         pkg.contains(needle) || name.contains(needle)
                     // Single words must match a whole label word or a
                     // whole package segment, so "word" does not claim
-                    // Password Manager, "git" does not claim Digital,
-                    // and "snap" does not claim Snapseed.
+                    // Password Manager and "git" does not claim
+                    // Digital. Prefix matching is only for the few
+                    // stems whose real packages glue a suffix on
+                    // (minecraftpe, pokemongo) — a general prefix rule
+                    // claimed TeamSpeak for Microsoft ("teams") and
+                    // Chimera for Money ("chime").
                     else -> needle in labelWords || needle in pkgSegments ||
-                        pkgSegments.any { it.startsWith(needle) && needle.length >= 5 }
+                        (needle in PREFIX_STEMS &&
+                            pkgSegments.any { it.startsWith(needle) })
                 }
             }
             if (hit) return folderId

@@ -23,6 +23,13 @@ object UpdateChecker {
 
     data class Update(val tag: String, val apkUrl: String, val releaseUrl: String)
 
+    /**
+     * Check outcome. [failed] separates "couldn't check" (offline /
+     * API error) from a real "up to date", so a manual check never
+     * lies. [update] is null in both of those cases.
+     */
+    data class Result(val update: Update?, val failed: Boolean)
+
     private const val RELEASES_API =
         "https://api.github.com/repos/Chronic-productions/chronic-launcher/releases?per_page=5"
     private const val PREFS = "updates"
@@ -53,31 +60,42 @@ object UpdateChecker {
 
     /**
      * Check for an update on a background thread; [onResult] runs on
-     * the main thread with the newer [Update], or null when up to
-     * date / offline / throttled. Unless [force], runs at most once
-     * per calendar day.
+     * the main thread. Unless [force], runs at most once per
+     * calendar day.
      */
-    fun check(context: Context, force: Boolean, onResult: (Update?) -> Unit) {
+    fun check(context: Context, force: Boolean, onResult: (Result) -> Unit) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val today = LocalDate.now().toString()
         if (!force && prefs.getString(KEY_LAST_CHECK, null) == today) {
-            onResult(null)
+            onResult(Result(null, failed = false))
             return
         }
         val current = currentVersion(context)
-        Executors.newSingleThreadExecutor().execute {
-            // Only a successful check counts for the once-a-day
-            // throttle; offline failures retry next launch.
-            val result = runCatching { fetchLatest(current) }
-            if (result.isSuccess) {
+        val executor = Executors.newSingleThreadExecutor()
+        executor.execute {
+            val fetched = runCatching { fetchLatest(current) }
+            // Stamp the once-a-day throttle only on a definitive
+            // answer. A failed check retries next launch, and so
+            // does a newer release whose APK asset has not attached
+            // yet (the publish flow creates that window every time).
+            val definitive = fetched.getOrNull()?.let { !it.second } ?: false
+            if (definitive) {
                 prefs.edit().putString(KEY_LAST_CHECK, today).apply()
             }
-            val update = result.getOrNull()
-            Handler(Looper.getMainLooper()).post { onResult(update) }
+            val result = Result(
+                update = fetched.getOrNull()?.first,
+                failed = fetched.isFailure
+            )
+            Handler(Looper.getMainLooper()).post { onResult(result) }
         }
+        executor.shutdown()
     }
 
-    private fun fetchLatest(current: String): Update? {
+    /**
+     * Newest newer release with an APK, plus whether an even newer
+     * release exists without an APK yet (asset still attaching).
+     */
+    private fun fetchLatest(current: String): Pair<Update?, Boolean> {
         val connection = URL(RELEASES_API).openConnection() as HttpURLConnection
         connection.setRequestProperty("Accept", "application/vnd.github+json")
         connection.setRequestProperty("User-Agent", "chronic-launcher")
@@ -89,26 +107,38 @@ object UpdateChecker {
         val body = connection.inputStream.bufferedReader().use { it.readText() }
         val releases = JSONArray(body)
         var best: Update? = null
+        var newerWithoutApk = false
         for (i in 0 until releases.length()) {
             val release = releases.getJSONObject(i)
             if (release.optBoolean("draft")) continue
             val tag = release.optString("tag_name")
             if (tag.isEmpty() || !isNewer(tag, current)) continue
-            if (best != null && !isNewer(tag, best.tag)) continue
-            val assets = release.optJSONArray("assets") ?: continue
-            for (j in 0 until assets.length()) {
-                val asset = assets.getJSONObject(j)
-                if (asset.optString("name").endsWith(".apk")) {
-                    best = Update(
-                        tag = tag,
-                        apkUrl = asset.optString("browser_download_url"),
-                        releaseUrl = release.optString("html_url")
-                    )
-                    break
+            var apkUrl: String? = null
+            val assets = release.optJSONArray("assets")
+            if (assets != null) {
+                for (j in 0 until assets.length()) {
+                    val asset = assets.getJSONObject(j)
+                    if (asset.optString("name").endsWith(".apk")) {
+                        apkUrl = asset.optString("browser_download_url")
+                        break
+                    }
                 }
             }
+            if (apkUrl == null) {
+                if (best == null || isNewer(tag, best.tag)) {
+                    newerWithoutApk = true
+                }
+                continue
+            }
+            if (best == null || isNewer(tag, best.tag)) {
+                best = Update(
+                    tag = tag,
+                    apkUrl = apkUrl,
+                    releaseUrl = release.optString("html_url")
+                )
+            }
         }
-        return best
+        return best to newerWithoutApk
     }
 
     /** Open the APK download in the browser (Android installs from there). */

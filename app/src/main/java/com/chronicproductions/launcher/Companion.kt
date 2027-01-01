@@ -386,7 +386,7 @@ object Companion {
         ),
         Hint(
             "combo-dark",
-            "Dark wallpaper, gray text, and one accent color would tie this screen together.",
+            "Dark set: condensed font, outline icons, and the Midnight look would tie this screen together.",
             10, "combo", "Dark Set"
         )
     )
@@ -410,15 +410,39 @@ object Companion {
         )
     )
 
+    /** What applying a combo hint actually changes. */
+    data class ComboSet(
+        val font: String,
+        val icon: String,
+        val layout: String?,
+        val lookId: String?
+    )
+
+    /**
+     * The set each combo hint applies — must match its text, so the
+     * recorded setup never lies. A null layout keeps the current one.
+     */
+    fun comboFor(hintId: String): ComboSet = when (hintId) {
+        "combo-flare" -> ComboSet("Bold Sans", "Round Icons", null, "ember")
+        "combo-nova" -> ComboSet("Mono Clock", "Outline Icons", "5-column grid", "midnight")
+        "combo-quasar" -> ComboSet("Condensed", "Square Icons", null, "frost")
+        "combo-dark" -> ComboSet("Condensed", "Outline Icons", null, "midnight")
+        else -> ComboSet("Condensed", "Outline Icons", "5-column grid", null)
+    }
+
     /** Hints for this level, excluding anything already in use. */
     fun hintsFor(level: Int, currentFont: String?, currentIcon: String?): List<Hint> {
         val all = FONT_HINTS + ICON_HINTS +
             (if (level >= 10) COMBO_HINTS else emptyList()) +
             MASTER_HINTS.filter { it.minLevel <= level }
         return all.filter { hint ->
-            hint.minLevel <= level &&
-                hint.about != currentFont &&
-                hint.about != currentIcon
+            if (hint.minLevel > level) return@filter false
+            if (hint.kind == "combo") {
+                val set = comboFor(hint.id)
+                set.font != currentFont || set.icon != currentIcon
+            } else {
+                hint.about != currentFont && hint.about != currentIcon
+            }
         }
     }
 }

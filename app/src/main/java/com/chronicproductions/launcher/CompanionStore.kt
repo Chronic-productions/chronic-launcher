@@ -58,11 +58,6 @@ class CompanionStore(context: Context) {
 
     fun isUnlocked(itemId: String): Boolean = unlockedItems().contains(itemId)
 
-    private fun unlock(itemId: String) {
-        val updated = unlockedItems().toMutableSet().apply { add(itemId) }
-        prefs.edit().putStringSet(KEY_UNLOCKED_ITEMS, updated).apply()
-    }
-
     /** Current level, 1..99, derived from lifetime SP. */
     fun level(): Int = CompanionLogic.levelFor(lifetimeSp)
 
@@ -94,26 +89,47 @@ class CompanionStore(context: Context) {
      * message when the daily cap cut (or zeroed) the award, so the
      * user never silently gets less than the button promised.
      */
-    fun awardFeedback(requested: Int, earned: Int): String = when {
-        earned >= requested -> "+$earned SP"
-        earned > 0 -> "+$earned SP (daily cap ${dailyCap()} reached — more tomorrow)"
-        else -> "+0 SP — daily cap ${dailyCap()} reached, more SP tomorrow"
+    // Cap in effect when the last earn() ran. The earn itself can
+    // raise the cap (level-up perk), and feedback must name the cap
+    // that actually limited the award, not the new higher one.
+    private var capAtLastEarn: Int? = null
+
+    fun awardFeedback(requested: Int, earned: Int): String {
+        val cap = capAtLastEarn ?: dailyCap()
+        return when {
+            earned >= requested -> "+$earned SP"
+            earned > 0 -> "+$earned SP (daily cap $cap reached — more tomorrow)"
+            else -> "+0 SP — daily cap $cap reached, more SP tomorrow"
+        }
     }
 
     fun earn(amount: Int, today: String = LocalDate.now().toString()): Int {
         if (amount <= 0) return 0
         val earnedToday = earnedToday(today)
-        val room = (CompanionLogic.dailyEarnCap(level()) - earnedToday).coerceAtLeast(0)
+        capAtLastEarn = CompanionLogic.dailyEarnCap(level())
+        val room = (capAtLastEarn!! - earnedToday).coerceAtLeast(0)
         val added = amount.coerceAtMost(room)
         if (added > 0) {
-            lifetimeSp += added
-            balanceSp += added
+            // One editor for the whole transaction, so a process
+            // death mid-earn cannot persist half of it.
             prefs.edit()
+                .putInt(KEY_LIFETIME_SP, lifetimeSp + added)
+                .putInt(KEY_BALANCE_SP, balanceSp + added)
                 .putString(KEY_EARN_DATE, today)
                 .putInt(KEY_EARNED_TODAY, earnedToday + added)
                 .apply()
         }
         return added
+    }
+
+    /** Earn ignoring the daily cap, not counted toward it (check-in). */
+    private fun earnUncapped(amount: Int): Int {
+        if (amount <= 0) return 0
+        prefs.edit()
+            .putInt(KEY_LIFETIME_SP, lifetimeSp + amount)
+            .putInt(KEY_BALANCE_SP, balanceSp + amount)
+            .apply()
+        return amount
     }
 
     /**
@@ -135,9 +151,29 @@ class CompanionStore(context: Context) {
             }
         }
         if (total > 0) {
-            lifetimeSp += total
-            balanceSp += total
-            prefs.edit().putInt(KEY_LAST_BONUS_STAGE, lastAwarded).apply()
+            prefs.edit()
+                .putInt(KEY_LIFETIME_SP, lifetimeSp + total)
+                .putInt(KEY_BALANCE_SP, balanceSp + total)
+                .putInt(KEY_LAST_BONUS_STAGE, lastAwarded)
+                .apply()
+        }
+        return total
+    }
+
+    /**
+     * Pay any evolution bonus that is owed but unpaid, however the
+     * stage was reached. Crossing a stage via a customization/shop
+     * earn used to skip the bonus forever; reconciling on resume and
+     * after earns pays it (including retroactively). Returns SP paid.
+     */
+    fun reconcileEvolutionBonus(): Int {
+        var total = awardEvolutionBonus(stage().level)
+        // The bonus itself can cross the next stage; keep paying
+        // until the stage settles.
+        while (true) {
+            val more = awardEvolutionBonus(stage().level)
+            if (more == 0) break
+            total += more
         }
         return total
     }
@@ -146,9 +182,17 @@ class CompanionStore(context: Context) {
     fun spend(type: CompanionLogic.UnlockType, itemId: String): Boolean {
         val cost = CompanionLogic.costOf(type)
         if (isUnlocked(itemId) || balanceSp < cost) return false
-        balanceSp -= cost
-        unlock(itemId)
+        spendAtomic(cost, itemId)
         return true
+    }
+
+    /** Deduct + unlock in one editor, so SP is never taken without the item. */
+    private fun spendAtomic(cost: Int, itemId: String) {
+        val updated = unlockedItems().toMutableSet().apply { add(itemId) }
+        prefs.edit()
+            .putInt(KEY_BALANCE_SP, balanceSp - cost)
+            .putStringSet(KEY_UNLOCKED_ITEMS, updated)
+            .apply()
     }
 
     /**
@@ -159,8 +203,7 @@ class CompanionStore(context: Context) {
     fun spendUpgrade(upgrade: CompanionLogic.CompanionUpgrade): Boolean {
         if (level() < upgrade.requiredLevel) return false
         if (isUnlocked(upgrade.id) || balanceSp < upgrade.costSp) return false
-        balanceSp -= upgrade.costSp
-        unlock(upgrade.id)
+        spendAtomic(upgrade.costSp, upgrade.id)
         return true
     }
 
@@ -182,9 +225,12 @@ class CompanionStore(context: Context) {
         }
         prefs.edit().putString(KEY_LAST_CHECKIN, todayStr).apply()
         val level = level()
-        var earned = earn(CompanionLogic.checkInSp(level), todayStr)
+        // Check-in always pays: it bypasses the daily cap (like the
+        // evolution bonus), so staying up past midnight earning
+        // customization SP cannot silently zero it.
+        var earned = earnUncapped(CompanionLogic.checkInSp(level))
         if (streakDays % CompanionLogic.STREAK_BONUS_DAYS == 0) {
-            earned += earn(CompanionLogic.streakBonusSp(level), todayStr)
+            earned += earnUncapped(CompanionLogic.streakBonusSp(level))
         }
         return earned
     }
@@ -249,9 +295,9 @@ class CompanionStore(context: Context) {
 
     fun currentLook(): ThemeRotation.LookTheme = ThemeRotation.lookFor(currentLookId)
 
-    /** True if the companion rotated the look today (so MainActivity can announce it). */
+    /** True if the companion auto-rotated the look today (banner). */
     fun rotatedToday(today: LocalDate = LocalDate.now()): Boolean =
-        lastRotationDate == today.toString()
+        prefs.getString(KEY_LAST_AUTO_ROTATION_DATE, null) == today.toString()
 
     /**
      * Rotate to the next look if it is due. Free — rotation never costs SP.
@@ -270,6 +316,7 @@ class CompanionStore(context: Context) {
         val next = ThemeRotation.nextLook(currentLookId)
         currentLookId = next.id
         lastRotationDate = today.toString()
+        prefs.edit().putString(KEY_LAST_AUTO_ROTATION_DATE, today.toString()).apply()
         return next
     }
 
@@ -281,9 +328,14 @@ class CompanionStore(context: Context) {
         return next
     }
 
-    /** Pick a specific look (icon style/accent) in Settings. Free. */
-    fun setLook(lookId: String) {
+    /**
+     * Pick a specific look (icon style/accent) in Settings. Free.
+     * Resets the rotation timer too, so auto-rotation cannot undo
+     * JP's pick a day later just because the interval had elapsed.
+     */
+    fun setLook(lookId: String, today: LocalDate = LocalDate.now()) {
         currentLookId = ThemeRotation.lookFor(lookId).id
+        lastRotationDate = today.toString()
     }
 
     // --- Daily backgrounds (code-generated cosmic variants) ---
@@ -496,6 +548,38 @@ class CompanionStore(context: Context) {
         ).apply()
     }
 
+    /** Folder name as it will actually be stored (delimiters stripped). */
+    fun cleanFolderName(name: String): String =
+        name.replace(Regex("[;|=]"), " ").trim()
+
+    /** True if another folder already uses this name (any case). */
+    fun folderNameTaken(name: String, exceptId: String? = null): Boolean =
+        folders().any { it.id != exceptId && it.name.equals(name, ignoreCase = true) }
+
+    /**
+     * Delete a custom folder; its apps go back to loose. Default
+     * folders cannot be deleted (they are rebuilt from DEFAULTS).
+     * Returns false for a default/unknown folder.
+     */
+    fun deleteFolder(folderId: String): Boolean {
+        if (Folders.DEFAULTS.any { it.id == folderId }) return false
+        if (folders().none { it.id == folderId }) return false
+        val toStore = folders()
+            .filter { it.id != folderId && it !in Folders.DEFAULTS }
+        val assignments = folderAssignments().filterValues { it != folderId }
+        prefs.edit()
+            .putString(
+                KEY_CUSTOM_FOLDERS,
+                toStore.joinToString(";") { "${it.id}|${it.name}|${it.colorHex}" }
+            )
+            .putString(
+                KEY_FOLDER_ASSIGNMENTS,
+                assignments.entries.joinToString(";") { "${it.key}=${it.value}" }
+            )
+            .apply()
+        return true
+    }
+
     /** Apps JP dismissed a folder suggestion for — never nagged again. */
     fun dismissedFolderSuggestions(): Set<String> =
         prefs.getStringSet(KEY_DISMISSED_FOLDER_SUGGESTIONS, emptySet()) ?: emptySet()
@@ -585,6 +669,7 @@ class CompanionStore(context: Context) {
         private const val KEY_CURRENT_LOOK = "current_look"
         private const val KEY_GOLD_DEFAULT_APPLIED = "gold_default_applied"
         private const val KEY_LAST_ROTATION_DATE = "last_rotation_date"
+        private const val KEY_LAST_AUTO_ROTATION_DATE = "last_auto_rotation_date"
         private const val KEY_DAILY_BG_ENABLED = "daily_bg_enabled"
         private const val KEY_FIXED_BG_ID = "fixed_bg_id"
         private const val KEY_STAGE_AVATARS = "stage_avatars"

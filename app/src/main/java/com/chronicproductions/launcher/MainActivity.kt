@@ -41,37 +41,27 @@ class MainActivity : AppCompatActivity() {
     private var currentSuggestion: Suggestions.Suggestion? = null
     private var currentFolderSuggestion: Pair<ResolveInfo, Folders.Folder>? = null
     private var appCount: Int = 0
+    // App list cached per resume: grid, dock and folder suggestions
+    // share one package query instead of running it three times.
+    private var cachedApps: List<ResolveInfo>? = null
+    private var dockPackages: Set<String> = emptySet()
+    private var lastPanelActionAt: Long = 0
+    private var isResumedNow: Boolean = false
+    private var updateCheckInFlight: Boolean = false
+    private var pendingUpdate: UpdateChecker.Update? = null
+    private var updatePromptShown: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         store = CompanionStore(this)
 
-        // Daily check-in (+5 SP, streak bonus at 7 days), then any
-        // level-up or evolution it earned.
-        val lifetimeBefore = store.lifetimeSp
-        val checkIn = store.dailyCheckIn()
-        if (checkIn > 0) {
-            Toast.makeText(this, "Daily check-in +$checkIn SP", Toast.LENGTH_SHORT).show()
-        }
-        announceProgress(lifetimeBefore)
-
-        // Automatic look rotation: the companion changes the icons and
-        // background theme on its own when a new look is due. Free, no SP.
-        val rotated = store.rotateIfDue()
-        if (rotated != null) {
-            Toast.makeText(
-                this,
-                "New look: ${rotated.name} — your companion switched things up",
-                Toast.LENGTH_SHORT
-            ).show()
-        }
-
         hintText = findViewById(R.id.hintText)
         applyHintButton = findViewById(R.id.applyHintButton)
         dismissHintButton = findViewById(R.id.dismissHintButton)
 
         applyHintButton.setOnClickListener {
+            if (!panelActionAllowed()) return@setOnClickListener
             when {
                 currentFolderSuggestion != null -> applyFolderSuggestion()
                 currentSuggestion != null -> applyCurrentSuggestion()
@@ -79,6 +69,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         dismissHintButton.setOnClickListener {
+            if (!panelActionAllowed()) return@setOnClickListener
             val folderSuggestion = currentFolderSuggestion
             if (folderSuggestion != null) {
                 // Dismissed for good — the companion won't ask again
@@ -101,58 +92,104 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(this, SettingsActivity::class.java))
         }
 
-        setupAppGrid()
-        setupDock()
-        refreshCompanionPanel()
-        checkForUpdate()
+        // Grid/dock/panel/check-in/rotation/update all run in
+        // onResume, which always follows onCreate.
+    }
+
+    /**
+     * A queued second tap must not act on the next panel item (the
+     * handlers replace it immediately) — especially dismiss, which
+     * is permanent for a folder suggestion JP never saw.
+     */
+    private fun panelActionAllowed(): Boolean {
+        val now = System.currentTimeMillis()
+        if (now - lastPanelActionAt < 600) return false
+        lastPanelActionAt = now
+        return true
     }
 
     /** Once-a-day update check; prompts only when a newer release exists. */
     private fun checkForUpdate() {
-        UpdateChecker.check(this, force = false) { update ->
-            if (update != null && !isFinishing && !isDestroyed) {
-                AlertDialog.Builder(this)
-                    .setTitle("Update available")
-                    .setMessage(
-                        "Chronic Launcher ${update.tag} is out " +
-                            "(you have ${UpdateChecker.currentVersion(this)}). " +
-                            "Download and install it over this version — " +
-                            "your level and folders stay."
-                    )
-                    .setPositiveButton("Download") { _, _ ->
-                        UpdateChecker.openDownload(this, update)
-                    }
-                    .setNegativeButton("Later", null)
-                    .show()
+        if (updateCheckInFlight || updatePromptShown) return
+        updateCheckInFlight = true
+        UpdateChecker.check(this, force = false) { result ->
+            updateCheckInFlight = false
+            val update = result.update ?: return@check
+            if (isFinishing || isDestroyed) return@check
+            if (isResumedNow) {
+                showUpdatePrompt(update)
+            } else {
+                // Do not stack a dialog on a paused home screen;
+                // show it when JP comes back.
+                pendingUpdate = update
             }
         }
     }
 
+    private fun showUpdatePrompt(update: UpdateChecker.Update) {
+        if (updatePromptShown || isFinishing || isDestroyed) return
+        updatePromptShown = true
+        AlertDialog.Builder(this)
+            .setTitle("Update available")
+            .setMessage(
+                "Chronic Launcher ${update.tag} is out " +
+                    "(you have ${UpdateChecker.currentVersion(this)}). " +
+                    "Download and install it over this version — " +
+                    "your level and folders stay."
+            )
+            .setPositiveButton("Download") { _, _ ->
+                UpdateChecker.openDownload(this, update)
+            }
+            .setNegativeButton("Later", null)
+            .show()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        isResumedNow = false
+    }
+
     override fun onResume() {
         super.onResume()
-        // Daily check-in also here: the launcher process can stay
-        // alive across midnight, so onCreate alone would skip days.
-        // dailyCheckIn() itself guards to once per day.
+        isResumedNow = true
+        cachedApps = null
+        // Everything daily lives here, not onCreate: as the default
+        // Home app this activity is singleTask and may not recreate
+        // for days, so onCreate-only work (check-in, look rotation,
+        // update check) would effectively never run again.
         val lifetimeBefore = store.lifetimeSp
         val checkIn = store.dailyCheckIn()
         if (checkIn > 0) {
             Toast.makeText(this, "Daily check-in +$checkIn SP", Toast.LENGTH_SHORT).show()
-            announceProgress(lifetimeBefore)
         }
-        // Re-applies the current look (in case rotation settings or the
-        // "Change my look now" button were used in Settings).
+        // Also pays any evolution bonus owed from an earlier earn
+        // that crossed a stage without announcing it.
+        announceProgress(lifetimeBefore)
+        val rotated = store.rotateIfDue()
+        if (rotated != null) {
+            Toast.makeText(
+                this,
+                "New look: ${rotated.name} — your companion switched things up",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
         setupAppGrid()
         setupDock()
         refreshCompanionPanel()
+        pendingUpdate?.let { pendingUpdate = null; showUpdatePrompt(it) }
+        checkForUpdate()
     }
 
     private fun loadLaunchableApps(): List<ResolveInfo> {
+        cachedApps?.let { return it }
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         // One entry per package: apps with several launcher
         // activities otherwise show up duplicated in grid/dock.
-        return packageManager.queryIntentActivities(intent, PackageManager.MATCH_ALL)
+        val apps = packageManager.queryIntentActivities(intent, PackageManager.MATCH_ALL)
             .distinctBy { it.activityInfo.packageName }
             .sortedBy { it.loadLabel(packageManager).toString().lowercase() }
+        cachedApps = apps
+        return apps
     }
 
     private fun setupAppGrid() {
@@ -169,14 +206,22 @@ class MainActivity : AppCompatActivity() {
             assignments[it.activityInfo.packageName] !in knownFolderIds
         }
         val grid = findViewById<RecyclerView>(R.id.appGrid)
-        grid.layoutManager = GridLayoutManager(this, 4)
+        // Keep the scroll position across the per-resume rebuild.
+        val scrollState = grid.layoutManager?.onSaveInstanceState()
+        val span = if (store.currentLayout == "5-column grid") 5 else 4
+        grid.layoutManager = GridLayoutManager(this, span)
         grid.adapter = HomeAdapter(
             this, folderItems, loose, store.currentLook(),
             onAppClicked = { app -> launchApp(app) },
             onAppLongClicked = { app -> showMoveToFolderDialog(app) },
             onFolderClicked = { folder, folderApps -> showFolderDialog(folder, folderApps) },
-            onFolderLongClicked = { folder -> showFolderOptionsDialog(folder) }
+            onFolderLongClicked = { folder -> showFolderOptionsDialog(folder) },
+            fontName = store.currentFont,
+            iconName = store.currentIcon
         )
+        if (scrollState != null) {
+            grid.layoutManager?.onRestoreInstanceState(scrollState)
+        }
     }
 
     /** Open a colored folder: its apps in a grid, tap to launch. */
@@ -201,8 +246,13 @@ class MainActivity : AppCompatActivity() {
         grid.adapter = AppAdapter(
             this, apps, store.currentLook(),
             onAppClicked = { app -> dialog.dismiss(); launchApp(app) },
+            fontName = store.currentFont,
+            iconName = store.currentIcon,
             onAppLongClicked = { app ->
                 store.removeFromFolder(app.activityInfo.packageName)
+                // JP took it out on purpose: never re-suggest putting
+                // it back (that was a nag loop and an SP farm).
+                store.dismissFolderSuggestion(app.activityInfo.packageName)
                 dialog.dismiss()
                 Toast.makeText(this, "Removed from ${folder.name}", Toast.LENGTH_SHORT).show()
                 setupAppGrid()
@@ -222,6 +272,7 @@ class MainActivity : AppCompatActivity() {
                 // companion asks should pay however it is done.
                 val alreadyThere =
                     store.folderOf(app.activityInfo.packageName) == folders[which].id
+                val lifetimeBefore = store.lifetimeSp
                 store.assignToFolder(app.activityInfo.packageName, folders[which].id)
                 val requested = Companion.customizationSp(store.level())
                 val earned = if (alreadyThere) 0 else store.earn(requested)
@@ -231,6 +282,7 @@ class MainActivity : AppCompatActivity() {
                     this, "$label → ${folders[which].name} $feedback",
                     Toast.LENGTH_SHORT
                 ).show()
+                announceProgress(lifetimeBefore)
                 setupAppGrid()
                 refreshCompanionPanel()
             }
@@ -255,17 +307,29 @@ class MainActivity : AppCompatActivity() {
             .setTitle("Rename folder")
             .setView(input)
             .setPositiveButton("Save") { _, _ ->
-                val name = input.text.toString().trim()
-                if (name.isNotEmpty() && name != folder.name) {
-                    store.saveFolder(folder.copy(name = name))
-                    val requested = Companion.customizationSp(store.level())
-                    Toast.makeText(
-                        this, "Folder renamed " +
-                            store.awardFeedback(requested, store.earn(requested)),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    setupAppGrid()
-                    refreshCompanionPanel()
+                // Compare the name as it will be stored, so delimiter
+                // renames ("A B" -> "A;B") cannot pay SP repeatedly.
+                val name = store.cleanFolderName(input.text.toString())
+                when {
+                    name.isEmpty() || name == folder.name -> { }
+                    store.folderNameTaken(name, exceptId = folder.id) ->
+                        Toast.makeText(
+                            this, "A folder named $name already exists",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    else -> {
+                        val lifetimeBefore = store.lifetimeSp
+                        store.saveFolder(folder.copy(name = name))
+                        val requested = Companion.customizationSp(store.level())
+                        Toast.makeText(
+                            this, "Folder renamed " +
+                                store.awardFeedback(requested, store.earn(requested)),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        announceProgress(lifetimeBefore)
+                        setupAppGrid()
+                        refreshCompanionPanel()
+                    }
                 }
             }
             .setNegativeButton("Cancel", null)
@@ -278,23 +342,34 @@ class MainActivity : AppCompatActivity() {
             .setTitle("New folder")
             .setView(input)
             .setPositiveButton("Create") { _, _ ->
-                val name = input.text.toString().trim()
-                if (name.isNotEmpty()) {
-                    val color = Folders.NEW_FOLDER_COLORS[
-                        store.folders().size % Folders.NEW_FOLDER_COLORS.size
-                    ]
-                    val id = "custom-" + name.lowercase()
-                        .replace(Regex("[^a-z0-9]+"), "-").trim('-') +
-                        "-" + System.currentTimeMillis()
-                    store.saveFolder(Folders.Folder(id, name, color))
-                    val requested = Companion.customizationSp(store.level())
-                    Toast.makeText(
-                        this, "Folder created " +
-                            store.awardFeedback(requested, store.earn(requested)),
+                val name = store.cleanFolderName(input.text.toString())
+                when {
+                    name.isEmpty() -> Toast.makeText(
+                        this, "Give the folder a name first", Toast.LENGTH_SHORT
+                    ).show()
+                    store.folderNameTaken(name) -> Toast.makeText(
+                        this, "A folder named $name already exists",
                         Toast.LENGTH_SHORT
                     ).show()
-                    setupAppGrid()
-                    refreshCompanionPanel()
+                    else -> {
+                        val lifetimeBefore = store.lifetimeSp
+                        val color = Folders.NEW_FOLDER_COLORS[
+                            store.folders().size % Folders.NEW_FOLDER_COLORS.size
+                        ]
+                        val id = "custom-" + name.lowercase()
+                            .replace(Regex("[^a-z0-9]+"), "-").trim('-') +
+                            "-" + System.currentTimeMillis()
+                        store.saveFolder(Folders.Folder(id, name, color))
+                        val requested = Companion.customizationSp(store.level())
+                        Toast.makeText(
+                            this, "Folder created " +
+                                store.awardFeedback(requested, store.earn(requested)),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        announceProgress(lifetimeBefore)
+                        setupAppGrid()
+                        refreshCompanionPanel()
+                    }
                 }
             }
             .setNegativeButton("Cancel", null)
@@ -314,7 +389,9 @@ class MainActivity : AppCompatActivity() {
         val foldersById = store.folders().associateBy { it.id }
         for (app in loadLaunchableApps()) {
             val pkg = app.activityInfo.packageName
-            if (assignments.containsKey(pkg) || pkg in dismissed) continue
+            // An assignment to a folder that no longer exists counts
+            // as loose, so it can be suggested again.
+            if (assignments[pkg]?.let { it in foldersById } == true || pkg in dismissed) continue
             if (pkg == packageName) continue
             val folderId = Folders.suggestFolderId(
                 pkg, app.loadLabel(packageManager).toString()
@@ -357,9 +434,16 @@ class MainActivity : AppCompatActivity() {
                 it.activityInfo.packageName != packageName
         }
         val dockApps = (pinned + rest).take(4)
+        dockPackages = dockApps.map { it.activityInfo.packageName }.toSet()
         val dock = findViewById<RecyclerView>(R.id.dockGrid)
         dock.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
-        dock.adapter = AppAdapter(this, dockApps, store.currentLook(), onAppClicked = { app -> launchApp(app) })
+        dock.adapter = AppAdapter(
+            this, dockApps, store.currentLook(),
+            onAppClicked = { app -> launchApp(app) },
+            dock = true,
+            fontName = store.currentFont,
+            iconName = store.currentIcon
+        )
     }
 
     private fun launchApp(app: ResolveInfo) {
@@ -388,20 +472,15 @@ class MainActivity : AppCompatActivity() {
      */
     private fun announceProgress(lifetimeBefore: Int) {
         val levelBefore = Companion.levelFor(lifetimeBefore)
-        val stageBefore = Companion.stageFor(lifetimeBefore)
-        var stageAfter = store.stage()
-        if (stageAfter.level > stageBefore.level) {
-            var bonus = store.awardEvolutionBonus(stageAfter.level)
-            // The bonus itself can cross the next stage; keep paying
-            // and announcing until the stage settles.
-            while (store.stage().level > stageAfter.level) {
-                stageAfter = store.stage()
-                bonus += store.awardEvolutionBonus(stageAfter.level)
-            }
-            val bonusText = if (bonus > 0) " (+$bonus SP bonus)" else ""
+        // Reconcile, not delta-check: a stage crossed by an earn path
+        // that never announced (customization, shop) still gets its
+        // bonus paid and announced here.
+        val bonus = store.reconcileEvolutionBonus()
+        val stageAfter = store.stage()
+        if (bonus > 0) {
             Toast.makeText(
                 this,
-                "Your companion evolved into ${stageAfter.name}!$bonusText",
+                "Your companion evolved into ${stageAfter.name}! (+$bonus SP bonus)",
                 Toast.LENGTH_LONG
             ).show()
         } else if (store.level() > levelBefore) {
@@ -561,6 +640,7 @@ class MainActivity : AppCompatActivity() {
                 val current = store.avatarFor(stage.name)
                 val changed = current.styleId != styleId ||
                     current.colorHex != colors[which].first
+                val lifetimeBefore = store.lifetimeSp
                 store.saveAvatar(
                     stage.name,
                     CompanionAvatars.Avatar(styleId, colors[which].first)
@@ -573,6 +653,7 @@ class MainActivity : AppCompatActivity() {
                         ) else "",
                     Toast.LENGTH_SHORT
                 ).show()
+                announceProgress(lifetimeBefore)
                 refreshCompanionPanel()
             }
             .setNegativeButton("Cancel", null)
@@ -587,8 +668,32 @@ class MainActivity : AppCompatActivity() {
      */
     private fun showHint() {
         val level = store.level()
-        // Companion folder suggestions first: confirm-before-apply,
-        // one at a time, dismissing is permanent for that app.
+        // A due weekly suggestion goes first: folder suggestions used
+        // to starve it (and hints) indefinitely, because there is
+        // almost always another loose app to suggest a folder for.
+        if (store.canShowHint()) {
+            val suggestion = Suggestions.suggestionFor(
+                store, appCount,
+                installedPackages = loadLaunchableApps()
+                    .map { it.activityInfo.packageName }.toSet(),
+                dockPackages = dockPackages
+            )
+            if (suggestion != null) {
+                currentFolderSuggestion = null
+                currentSuggestion = suggestion
+                currentHint = null
+                applyHintButton.text = "Apply hint (+${Companion.applyHintSp(level)} SP)"
+                hintText.text = suggestion.text
+                // Info-only suggestions (streak, recap) have nothing
+                // to apply, so only the dismiss button shows.
+                applyHintButton.visibility =
+                    if (suggestion.action is Suggestions.Action.None) View.GONE else View.VISIBLE
+                dismissHintButton.visibility = View.VISIBLE
+                return
+            }
+        }
+        // Then folder suggestions: confirm-before-apply, one at a
+        // time, dismissing is permanent for that app.
         val folderSuggestion = nextFolderSuggestion()
         if (folderSuggestion != null) {
             currentFolderSuggestion = folderSuggestion
@@ -615,20 +720,6 @@ class MainActivity : AppCompatActivity() {
         }
 
         applyHintButton.text = "Apply hint (+${Companion.applyHintSp(level)} SP)"
-        // Weekly suggestion first: little subtle hints through the week,
-        // based on how the phone is actually used.
-        val suggestion = Suggestions.suggestionFor(store, appCount)
-        if (suggestion != null) {
-            currentSuggestion = suggestion
-            currentHint = null
-            hintText.text = suggestion.text
-            // Info-only suggestions (streak, weekly recap) have nothing
-            // to apply, so only the dismiss button shows.
-            applyHintButton.visibility =
-                if (suggestion.action is Suggestions.Action.None) View.GONE else View.VISIBLE
-            dismissHintButton.visibility = View.VISIBLE
-            return
-        }
 
         val hints = Companion.hintsFor(level, store.currentFont, store.currentIcon)
             .filter { "hint-daily-${it.id}" != store.lastSuggestionId() }
@@ -666,7 +757,8 @@ class MainActivity : AppCompatActivity() {
             is Suggestions.Action.ApplyCombo -> {
                 store.currentFont = action.fontName
                 store.currentIcon = action.iconName
-                store.currentLayout = action.layoutName
+                if (action.layoutName != null) store.currentLayout = action.layoutName
+                if (action.lookId != null) store.setLook(action.lookId)
             }
             Suggestions.Action.None -> { /* info-only: no change to apply */ }
         }
@@ -676,6 +768,9 @@ class MainActivity : AppCompatActivity() {
         Toast.makeText(this, "Suggestion applied " +
             store.awardFeedback(requested, earned), Toast.LENGTH_SHORT).show()
         announceProgress(lifetimeBefore)
+        // Font/icon/layout/look changes are visible right away.
+        setupAppGrid()
+        setupDock()
         refreshCompanionPanel()
     }
 
@@ -689,14 +784,19 @@ class MainActivity : AppCompatActivity() {
             "font" -> store.currentFont = hint.about
             "icon" -> store.currentIcon = hint.about
             "combo" -> {
-                store.currentFont = "Condensed"
-                store.currentIcon = "Outline Icons"
+                val set = Companion.comboFor(hint.id)
+                store.currentFont = set.font
+                store.currentIcon = set.icon
+                if (set.layout != null) store.currentLayout = set.layout
+                if (set.lookId != null) store.setLook(set.lookId)
             }
         }
         store.markHintShown()
         Toast.makeText(this, "Hint applied " +
             store.awardFeedback(requested, earned), Toast.LENGTH_SHORT).show()
         announceProgress(lifetimeBefore)
+        setupAppGrid()
+        setupDock()
         refreshCompanionPanel()
     }
 }

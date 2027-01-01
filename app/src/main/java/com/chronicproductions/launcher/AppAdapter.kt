@@ -5,6 +5,7 @@ import android.content.pm.ResolveInfo
 import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.LayoutInflater
 import android.view.View
@@ -24,7 +25,13 @@ class AppAdapter(
     private val apps: List<ResolveInfo>,
     private val look: ThemeRotation.LookTheme = ThemeRotation.lookFor(null),
     private val onAppClicked: (ResolveInfo) -> Unit,
-    private val onAppLongClicked: ((ResolveInfo) -> Unit)? = null
+    private val onAppLongClicked: ((ResolveInfo) -> Unit)? = null,
+    // Dock items get their own fixed-width layout: item_app is
+    // match_parent, which in the horizontal dock made every item a
+    // full dock-width wide and pushed all but the first off-screen.
+    private val dock: Boolean = false,
+    private val fontName: String? = null,
+    private val iconName: String? = null
 ) : RecyclerView.Adapter<AppAdapter.AppViewHolder>() {
 
     class AppViewHolder(view: View) : RecyclerView.ViewHolder(view) {
@@ -34,7 +41,7 @@ class AppAdapter(
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): AppViewHolder {
         val view = LayoutInflater.from(parent.context)
-            .inflate(R.layout.item_app, parent, false)
+            .inflate(if (dock) R.layout.item_dock else R.layout.item_app, parent, false)
         return AppViewHolder(view)
     }
 
@@ -44,6 +51,7 @@ class AppAdapter(
         holder.icon.setImageDrawable(app.loadIcon(pm))
         applyIconStyle(holder.icon, look)
         holder.label.text = app.loadLabel(pm)
+        holder.label.typeface = typefaceFor(fontName)
         holder.label.setTextColor(
             if (look.id == "gold") Color.parseColor("#D4AF37") else Color.WHITE
         )
@@ -59,7 +67,29 @@ class AppAdapter(
     /** Shared with HomeAdapter for loose apps on the home grid. */
     fun applyIconStylePublic(icon: ImageView) = applyIconStyle(icon, look)
 
+    companion object {
+        /** Label typeface for the applied font hint/suggestion. */
+        fun typefaceFor(fontName: String?): Typeface = when (fontName) {
+            "Condensed" -> Typeface.create("sans-serif-condensed", Typeface.NORMAL)
+            "Bold Sans" -> Typeface.DEFAULT_BOLD
+            "Mono Clock" -> Typeface.MONOSPACE
+            "Rounded Sans" -> Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            else -> Typeface.DEFAULT
+        }
+    }
+
     private fun applyIconStyle(icon: ImageView, look: ThemeRotation.LookTheme) {
+        applyLookIconStyle(icon, look)
+        // An applied icon hint/suggestion shapes the tile; the look
+        // still owns the colors. Null (never applied) changes nothing.
+        when (iconName) {
+            "Round Icons" -> icon.background = tileBackground(cornerRadius = 24f)
+            "Square Icons" -> icon.background = tileBackground(cornerRadius = 0f)
+            "Outline Icons" -> icon.background = null
+        }
+    }
+
+    private fun applyLookIconStyle(icon: ImageView, look: ThemeRotation.LookTheme) {
         if (look.id == "gold") {
             // Gold-on-black duotone: keep the icon's shading (so apps stay
             // recognizable) but map it onto a black-to-gold ramp.

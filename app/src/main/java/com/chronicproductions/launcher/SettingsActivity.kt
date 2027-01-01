@@ -89,18 +89,35 @@ class SettingsActivity : AppCompatActivity() {
      */
     private fun earnCustomization(): String {
         val requested = Companion.customizationSp(store.level())
-        return store.awardFeedback(requested, store.earn(requested))
+        val feedback = store.awardFeedback(requested, store.earn(requested))
+        // A stage crossed here still pays its evolution bonus, and
+        // the balance/upgrades header never goes stale after an earn.
+        val bonus = store.reconcileEvolutionBonus()
+        refreshShop()
+        return if (bonus > 0) {
+            "$feedback Evolved into ${store.stage().name}! (+$bonus SP bonus)"
+        } else {
+            feedback
+        }
     }
 
     /** Manual update check (launch check is throttled to once a day). */
     private fun setupUpdateButton() {
         val status = findViewById<TextView>(R.id.updateStatus)
         status.text = "Version ${UpdateChecker.currentVersion(this)}"
-        findViewById<Button>(R.id.checkUpdatesButton).setOnClickListener {
+        val checkButton = findViewById<Button>(R.id.checkUpdatesButton)
+        checkButton.setOnClickListener {
             status.text = "Checking for updates…"
-            UpdateChecker.check(this, force = true) { update ->
+            checkButton.isEnabled = false
+            UpdateChecker.check(this, force = true) { result ->
+                checkButton.isEnabled = true
                 if (isFinishing || isDestroyed) return@check
-                if (update == null) {
+                val update = result.update
+                if (result.failed) {
+                    // Never claim "up to date" when the check failed.
+                    status.text = "Couldn't check for updates — " +
+                        "try again when you're online"
+                } else if (update == null) {
                     status.text = "Version ${UpdateChecker.currentVersion(this)} — up to date"
                 } else {
                     status.text = "Update available: ${update.tag}"
@@ -125,12 +142,9 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<Button>(buttonId).setOnClickListener {
             if (store.spend(type, itemId)) {
                 // Making a customization change earns SP (+15 from level 45).
-                val requested = Companion.customizationSp(store.level())
-                val earned = store.earn(requested)
                 Toast.makeText(
                     this,
-                    "Unlocked! -${Companion.costOf(type)} SP, " +
-                        store.awardFeedback(requested, earned),
+                    "Unlocked! -${Companion.costOf(type)} SP, " + earnCustomization(),
                     Toast.LENGTH_SHORT
                 ).show()
             } else {
@@ -258,20 +272,39 @@ class SettingsActivity : AppCompatActivity() {
         }
         findViewById<Button>(R.id.pickBackgroundButton).setOnClickListener {
             val variants = DailyBackgrounds.VARIANTS
+            // First entry clears the fixed pick, so the look's own
+            // background is reachable again after picking a fixed one.
+            val labels = listOf("Use my look's background") +
+                variants.map { it.name }
             AlertDialog.Builder(this)
                 .setTitle("Fixed background")
-                .setItems(variants.map { it.name }.toTypedArray()) { _, which ->
-                    val changed = store.dailyBackgroundEnabled ||
-                        store.fixedBackgroundId != variants[which].id
-                    store.fixedBackgroundId = variants[which].id
-                    store.dailyBackgroundEnabled = false
-                    bgSwitch.isChecked = false
-                    Toast.makeText(
-                        this,
-                        "Background: ${variants[which].name}" +
-                            if (changed) " " + earnCustomization() else "",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                .setItems(labels.toTypedArray()) { _, which ->
+                    if (which == 0) {
+                        val changed = store.dailyBackgroundEnabled ||
+                            store.fixedBackgroundId != null
+                        store.fixedBackgroundId = null
+                        store.dailyBackgroundEnabled = false
+                        bgSwitch.isChecked = false
+                        Toast.makeText(
+                            this,
+                            "Background: your look's background" +
+                                if (changed) " " + earnCustomization() else "",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } else {
+                        val variant = variants[which - 1]
+                        val changed = store.dailyBackgroundEnabled ||
+                            store.fixedBackgroundId != variant.id
+                        store.fixedBackgroundId = variant.id
+                        store.dailyBackgroundEnabled = false
+                        bgSwitch.isChecked = false
+                        Toast.makeText(
+                            this,
+                            "Background: ${variant.name}" +
+                                if (changed) " " + earnCustomization() else "",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                     refreshShop()
                 }
                 .setNegativeButton("Cancel", null)
@@ -322,11 +355,34 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun showFolderEditDialog(folder: Folders.Folder) {
+        val isCustom = Folders.DEFAULTS.none { it.id == folder.id }
+        val options = if (isCustom) {
+            arrayOf("Rename folder", "Change color", "Delete folder")
+        } else {
+            arrayOf("Rename folder", "Change color")
+        }
         AlertDialog.Builder(this)
             .setTitle(folder.name)
-            .setItems(arrayOf("Rename folder", "Change color")) { _, which ->
-                if (which == 0) showRenameFolderDialog(folder)
-                else showFolderColorDialog(folder)
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> showRenameFolderDialog(folder)
+                    1 -> showFolderColorDialog(folder)
+                    else -> AlertDialog.Builder(this)
+                        .setTitle("Delete ${folder.name}?")
+                        .setMessage("Its apps go back to the home grid, loose.")
+                        .setPositiveButton("Delete") { _, _ ->
+                            if (store.deleteFolder(folder.id)) {
+                                Toast.makeText(
+                                    this, "${folder.name} deleted",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                refreshFolders()
+                                refreshShop()
+                            }
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                }
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -338,15 +394,24 @@ class SettingsActivity : AppCompatActivity() {
             .setTitle("Rename folder")
             .setView(input)
             .setPositiveButton("Save") { _, _ ->
-                val name = input.text.toString().trim()
-                if (name.isNotEmpty() && name != folder.name) {
-                    store.saveFolder(folder.copy(name = name))
-                    Toast.makeText(
-                        this@SettingsActivity,
-                        "Folder renamed " + earnCustomization(),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    refreshFolders()
+                val name = store.cleanFolderName(input.text.toString())
+                when {
+                    name.isEmpty() || name == folder.name -> { }
+                    store.folderNameTaken(name, exceptId = folder.id) ->
+                        Toast.makeText(
+                            this@SettingsActivity,
+                            "A folder named $name already exists",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    else -> {
+                        store.saveFolder(folder.copy(name = name))
+                        Toast.makeText(
+                            this@SettingsActivity,
+                            "Folder renamed " + earnCustomization(),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        refreshFolders()
+                    }
                 }
             }
             .setNegativeButton("Cancel", null)
@@ -380,21 +445,32 @@ class SettingsActivity : AppCompatActivity() {
             .setTitle("New folder")
             .setView(input)
             .setPositiveButton("Create") { _, _ ->
-                val name = input.text.toString().trim()
-                if (name.isNotEmpty()) {
-                    val color = Folders.NEW_FOLDER_COLORS[
-                        store.folders().size % Folders.NEW_FOLDER_COLORS.size
-                    ]
-                    val id = "custom-" + name.lowercase()
-                        .replace(Regex("[^a-z0-9]+"), "-").trim('-') +
-                        "-" + System.currentTimeMillis()
-                    store.saveFolder(Folders.Folder(id, name, color))
-                    Toast.makeText(
+                val name = store.cleanFolderName(input.text.toString())
+                when {
+                    name.isEmpty() -> Toast.makeText(
                         this@SettingsActivity,
-                        "Folder created " + earnCustomization(),
+                        "Give the folder a name first", Toast.LENGTH_SHORT
+                    ).show()
+                    store.folderNameTaken(name) -> Toast.makeText(
+                        this@SettingsActivity,
+                        "A folder named $name already exists",
                         Toast.LENGTH_SHORT
                     ).show()
-                    refreshFolders()
+                    else -> {
+                        val color = Folders.NEW_FOLDER_COLORS[
+                            store.folders().size % Folders.NEW_FOLDER_COLORS.size
+                        ]
+                        val id = "custom-" + name.lowercase()
+                            .replace(Regex("[^a-z0-9]+"), "-").trim('-') +
+                            "-" + System.currentTimeMillis()
+                        store.saveFolder(Folders.Folder(id, name, color))
+                        Toast.makeText(
+                            this@SettingsActivity,
+                            "Folder created " + earnCustomization(),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        refreshFolders()
+                    }
                 }
             }
             .setNegativeButton("Cancel", null)
