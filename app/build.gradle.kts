@@ -1,3 +1,5 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -13,7 +15,7 @@ run {
         val target = resDir.resolve(line.substringBefore(':'))
         target.parentFile.mkdirs()
         target.writeBytes(
-            java.util.Base64.getDecoder().decode(line.substringAfter(':'))
+            Base64.getDecoder().decode(line.substringAfter(':'))
         )
     }
 }
