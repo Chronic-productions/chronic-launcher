@@ -94,6 +94,9 @@ class MainActivity : AppCompatActivity() {
             store.markHintShown()
             showHint()
         }
+        findViewById<TextView>(R.id.companionIcon).setOnClickListener {
+            showAvatarStageDialog()
+        }
         findViewById<Button>(R.id.settingsButton).setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))
         }
@@ -284,7 +287,7 @@ class MainActivity : AppCompatActivity() {
         val dockApps = (pinned + rest).take(4)
         val dock = findViewById<RecyclerView>(R.id.dockGrid)
         dock.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
-        dock.adapter = AppAdapter(this, dockApps, store.currentLook()) { app -> launchApp(app) }
+        dock.adapter = AppAdapter(this, dockApps, store.currentLook(), onAppClicked = { app -> launchApp(app) })
     }
 
     private fun launchApp(app: ResolveInfo) {
@@ -368,23 +371,17 @@ class MainActivity : AppCompatActivity() {
             progressText.text = "Level ${Companion.MAX_LEVEL} — Zenith, final form reached"
         }
 
-        // The companion's look changes with evolution: monochrome dot
-        // at Spark, then a new accent color and a slightly larger
-        // shape at each evolution, gold at Zenith.
-        val icon = findViewById<ImageView>(R.id.companionIcon)
-        val stageIndex = Companion.STAGES.indexOf(stage)
-        val tintHex = when (stage.name) {
-            "Glow" -> "#7C6CFF"
-            "Flare" -> "#FF8A5C"
-            "Nova" -> "#E06A7A"
-            "Quasar" -> "#6CC4FF"
-            "Zenith" -> "#FFD166"
-            else -> "#9A9A9A" // Spark
+        // Per-stage avatar: auto-applied when the stage is reached,
+        // manually changeable per unlocked stage (tap the avatar).
+        val avatar = store.avatarFor(stage.name)
+        val avatarView = findViewById<TextView>(R.id.companionIcon)
+        avatarView.text = CompanionAvatars.styleFor(avatar.styleId).symbol
+        avatarView.setTextColor(Color.parseColor(avatar.colorHex))
+        avatarView.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.BLACK)
+            setStroke(3, Color.parseColor(avatar.colorHex))
         }
-        icon.setColorFilter(Color.parseColor(tintHex))
-        val scale = 1.0f + stageIndex * 0.08f
-        icon.scaleX = scale
-        icon.scaleY = scale
 
         // Applying a hint earns more SP at higher levels (Sharp hints perk).
         applyHintButton.text = "Apply hint (+${Companion.applyHintSp(level)} SP)"
@@ -419,6 +416,65 @@ class MainActivity : AppCompatActivity() {
         } else {
             banner.visibility = View.GONE
         }
+    }
+
+    /** Tap the companion avatar: pick an unlocked stage to customize. */
+    private fun showAvatarStageDialog() {
+        val level = store.level()
+        val labels = Companion.STAGES.map { stage ->
+            if (level >= stage.level) {
+                val a = store.avatarFor(stage.name)
+                "${stage.name} (Lv ${stage.level}) — " +
+                    "${CompanionAvatars.styleFor(a.styleId).name}"
+            } else {
+                "${stage.name} — locked, reach Level ${stage.level}"
+            }
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Companion avatars")
+            .setItems(labels.toTypedArray()) { _, which ->
+                val stage = Companion.STAGES[which]
+                if (level >= stage.level) {
+                    showAvatarStyleDialog(stage)
+                } else {
+                    Toast.makeText(
+                        this,
+                        "${stage.name} unlocks at Level ${stage.level}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showAvatarStyleDialog(stage: Companion.EvolutionStage) {
+        val styles = CompanionAvatars.STYLES
+        AlertDialog.Builder(this)
+            .setTitle("${stage.name} avatar style")
+            .setItems(styles.map { "${it.symbol}  ${it.name}" }.toTypedArray()) { _, which ->
+                showAvatarColorDialog(stage, styles[which].id)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showAvatarColorDialog(stage: Companion.EvolutionStage, styleId: String) {
+        val colors = CompanionAvatars.COLORS
+        AlertDialog.Builder(this)
+            .setTitle("${stage.name} avatar color")
+            .setItems(colors.map { it.second }.toTypedArray()) { _, which ->
+                store.saveAvatar(
+                    stage.name,
+                    CompanionAvatars.Avatar(styleId, colors[which].first)
+                )
+                Toast.makeText(
+                    this, "${stage.name} avatar updated", Toast.LENGTH_SHORT
+                ).show()
+                refreshCompanionPanel()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     /**

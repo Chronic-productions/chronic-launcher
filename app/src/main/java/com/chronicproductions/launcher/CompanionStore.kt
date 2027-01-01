@@ -423,6 +423,29 @@ class CompanionStore(context: Context) {
     fun dismissedFolderSuggestions(): Set<String> =
         prefs.getStringSet(KEY_DISMISSED_FOLDER_SUGGESTIONS, emptySet()) ?: emptySet()
 
+    // --- Per-stage companion avatars ---
+    // Auto-applied default per evolution stage; JP can override any
+    // unlocked stage's style/color. Stored stageName -> "style|color".
+
+    fun avatarFor(stageName: String): CompanionAvatars.Avatar {
+        val saved = prefs.getString(KEY_STAGE_AVATARS, "") ?: ""
+        val entry = saved.split(";").firstOrNull { it.startsWith("$stageName=") }
+            ?.substringAfter("=")
+        if (entry != null && entry.contains("|")) {
+            return CompanionAvatars.Avatar(
+                entry.substringBefore("|"), entry.substringAfter("|")
+            )
+        }
+        return CompanionAvatars.defaultFor(stageName)
+    }
+
+    fun saveAvatar(stageName: String, avatar: CompanionAvatars.Avatar) {
+        val existing = (prefs.getString(KEY_STAGE_AVATARS, "") ?: "")
+            .split(";").filter { it.isNotBlank() && !it.startsWith("$stageName=") }
+        val updated = existing + "$stageName=${avatar.styleId}|${avatar.colorHex}"
+        prefs.edit().putString(KEY_STAGE_AVATARS, updated.joinToString(";")).apply()
+    }
+
     fun dismissFolderSuggestion(packageName: String) {
         prefs.edit().putStringSet(
             KEY_DISMISSED_FOLDER_SUGGESTIONS,
@@ -482,6 +505,7 @@ class CompanionStore(context: Context) {
         private const val KEY_CURRENT_LOOK = "current_look"
         private const val KEY_GOLD_DEFAULT_APPLIED = "gold_default_applied"
         private const val KEY_LAST_ROTATION_DATE = "last_rotation_date"
+        private const val KEY_STAGE_AVATARS = "stage_avatars"
         private const val KEY_FOLDER_ASSIGNMENTS = "folder_assignments"
         private const val KEY_CUSTOM_FOLDERS = "custom_folders"
         private const val KEY_DISMISSED_FOLDER_SUGGESTIONS = "dismissed_folder_suggestions"
