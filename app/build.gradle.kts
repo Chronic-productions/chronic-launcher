@@ -6,16 +6,6 @@ plugins {
 // Launcher icon PNGs are stored base64-encoded in icon-assets.b64.txt
 // (the GitHub push path is text-only) and decoded into res/ here,
 // before AGP reads resources. Generated PNGs are gitignored.
-System.out.println("::warning title=Diag::script evaluated")
-gradle.buildFinished {
-    failure?.let {
-        System.out.println("::error title=Gradle failure::" + it.toString().replace("\n", " "))
-        it.cause?.let { c ->
-            System.out.println("::error title=Gradle cause::" + c.toString().replace("\n", " "))
-        }
-    }
-}
-
 run {
     val assets = file("icon-assets.b64.txt")
     val resDir = file("src/main/res")
