@@ -14,3 +14,6 @@ app/build/
 
 # Generated launcher icon PNGs (decoded from app/icon-assets.b64.txt)
 app/src/main/res/mipmap-*/ic_launcher*.png
+
+# Decoded stable signing keystore (source: app/signing/chronic.keystore.b64.txt)
+app/signing/chronic.keystore

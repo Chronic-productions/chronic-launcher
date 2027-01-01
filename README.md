@@ -170,6 +170,18 @@ Android Studio isn't officially supported.
 The APK is a debug build, not signed for the Play Store — it's only for
 installing on your own phone.
 
+### Signing / updates
+
+All builds (debug and release) are signed with one stable key so updates
+install over the existing app. The keystore is stored base64-encoded in
+`app/signing/chronic.keystore.b64.txt` and decoded by the build script;
+alias `chronic`, password `chroniclauncher` (intentionally public — this
+is a free beta app, and a stable signature matters more than key secrecy
+here). Builds before v0.1.3 used throwaway per-runner debug keys, so
+updating from those to v0.1.3+ requires uninstalling the old app once
+first (which resets SP/level/folders); every update after that installs
+in place.
+
 ## Use it as your launcher
 
 1. Install the app on your phone.

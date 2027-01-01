@@ -20,6 +20,20 @@ run {
     }
 }
 
+// Stable signing key, stored base64-encoded in signing/chronic.keystore.b64.txt
+// (same text-only push pattern as the icons) and decoded here. Every build —
+// local, CI, debug, release — is signed with this one key, so updates install
+// over the existing app. Without it, each CI runner invents a fresh debug key
+// and Android refuses updates with "package conflicts with an existing package".
+// This is a free beta app; the key/password are intentionally public in-repo.
+val chronicKeystore = file("signing/chronic.keystore")
+run {
+    val encoded = file("signing/chronic.keystore.b64.txt").readText()
+        .replace(Regex("\\s"), "")
+    chronicKeystore.parentFile.mkdirs()
+    chronicKeystore.writeBytes(Base64.getDecoder().decode(encoded))
+}
+
 android {
     namespace = "com.chronicproductions.launcher"
     compileSdk = 34
@@ -28,13 +42,27 @@ android {
         applicationId = "com.chronicproductions.launcher"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "0.1.2"
+        versionCode = 4
+        versionName = "0.1.3"
+    }
+
+    signingConfigs {
+        create("stable") {
+            storeFile = chronicKeystore
+            storePassword = "chroniclauncher"
+            keyAlias = "chronic"
+            keyPassword = "chroniclauncher"
+            storeType = "PKCS12"
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("stable")
+        }
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("stable")
         }
     }
 
