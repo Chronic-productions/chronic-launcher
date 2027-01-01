@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:gravity="center"
+    android:orientation="vertical"
+    android:padding="8dp">
+
+    <!-- Colored folder tile with mini app icons inside -->
+    <FrameLayout
+        android:id="@+id/folderTile"
+        android:layout_width="56dp"
+        android:layout_height="56dp">
+
+        <GridLayout
+            android:id="@+id/folderMiniIcons"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout_gravity="center"
+            android:columnCount="2"
+            android:gravity="center"
+            android:padding="6dp"
+            android:rowCount="2" />
+    </FrameLayout>
+
+    <TextView
+        android:id="@+id/folderLabel"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:gravity="center"
+        android:maxLines="1"
+        android:textColor="@color/text_primary"
+        android:textSize="12sp" />
+</LinearLayout>

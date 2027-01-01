@@ -12,7 +12,9 @@ import android.widget.Button
 import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.TextView
+import android.widget.EditText
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -37,6 +39,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var dismissHintButton: Button
     private var currentHint: Companion.Hint? = null
     private var currentSuggestion: Suggestions.Suggestion? = null
+    private var currentFolderSuggestion: Pair<ResolveInfo, Folders.Folder>? = null
     private var appCount: Int = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -69,9 +72,22 @@ class MainActivity : AppCompatActivity() {
         dismissHintButton = findViewById(R.id.dismissHintButton)
 
         applyHintButton.setOnClickListener {
-            if (currentSuggestion != null) applyCurrentSuggestion() else applyCurrentHint()
+            when {
+                currentFolderSuggestion != null -> applyFolderSuggestion()
+                currentSuggestion != null -> applyCurrentSuggestion()
+                else -> applyCurrentHint()
+            }
         }
         dismissHintButton.setOnClickListener {
+            val folderSuggestion = currentFolderSuggestion
+            if (folderSuggestion != null) {
+                // Dismissed for good — the companion won't ask again
+                // about this app. JP can still long-press to move it.
+                store.dismissFolderSuggestion(folderSuggestion.first.activityInfo.packageName)
+                currentFolderSuggestion = null
+                showHint()
+                return@setOnClickListener
+            }
             // Dismissing a suggestion records it, so the companion
             // doesn't nag with the same one again.
             currentSuggestion?.let { store.markSuggestionShown(it.id) }
@@ -104,9 +120,155 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupAppGrid() {
         val apps = loadLaunchableApps()
+        appCount = apps.size
+        val assignments = store.folderAssignments()
+        val folderItems = store.folders().map { folder ->
+            folder to apps.filter { assignments[it.activityInfo.packageName] == folder.id }
+        }
+        val loose = apps.filter { assignments[it.activityInfo.packageName] == null }
         val grid = findViewById<RecyclerView>(R.id.appGrid)
         grid.layoutManager = GridLayoutManager(this, 4)
-        grid.adapter = AppAdapter(this, apps, store.currentLook()) { app -> launchApp(app) }
+        grid.adapter = HomeAdapter(
+            this, folderItems, loose, store.currentLook(),
+            onAppClicked = { app -> launchApp(app) },
+            onAppLongClicked = { app -> showMoveToFolderDialog(app) },
+            onFolderClicked = { folder, folderApps -> showFolderDialog(folder, folderApps) },
+            onFolderLongClicked = { folder -> showFolderOptionsDialog(folder) }
+        )
+    }
+
+    /** Open a colored folder: its apps in a grid, tap to launch. */
+    private fun showFolderDialog(folder: Folders.Folder, apps: List<ResolveInfo>) {
+        if (apps.isEmpty()) {
+            Toast.makeText(
+                this,
+                "${folder.name} is empty — long-press an app to move it here",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+        val grid = RecyclerView(this).apply {
+            layoutManager = GridLayoutManager(this@MainActivity, 4)
+            setPadding(24, 24, 24, 24)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(folder.name)
+            .setView(grid)
+            .setNegativeButton("Close", null)
+            .create()
+        grid.adapter = AppAdapter(
+            this, apps, store.currentLook(),
+            onAppClicked = { app -> dialog.dismiss(); launchApp(app) },
+            onAppLongClicked = { app ->
+                store.removeFromFolder(app.activityInfo.packageName)
+                dialog.dismiss()
+                Toast.makeText(this, "Removed from ${folder.name}", Toast.LENGTH_SHORT).show()
+                setupAppGrid()
+            }
+        )
+        dialog.show()
+    }
+
+    /** Long-press an app: move it into a folder (or out of one). */
+    private fun showMoveToFolderDialog(app: ResolveInfo) {
+        val folders = store.folders()
+        val label = app.loadLabel(packageManager).toString()
+        AlertDialog.Builder(this)
+            .setTitle("Move $label to…")
+            .setItems(folders.map { it.name }.toTypedArray()) { _, which ->
+                store.assignToFolder(app.activityInfo.packageName, folders[which].id)
+                Toast.makeText(this, "$label → ${folders[which].name}", Toast.LENGTH_SHORT).show()
+                setupAppGrid()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    /** Long-press a folder: rename it, or create a new colored folder. */
+    private fun showFolderOptionsDialog(folder: Folders.Folder) {
+        AlertDialog.Builder(this)
+            .setTitle(folder.name)
+            .setItems(arrayOf("Rename folder", "New folder")) { _, which ->
+                if (which == 0) showRenameFolderDialog(folder) else showNewFolderDialog()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showRenameFolderDialog(folder: Folders.Folder) {
+        val input = EditText(this).apply { setText(folder.name) }
+        AlertDialog.Builder(this)
+            .setTitle("Rename folder")
+            .setView(input)
+            .setPositiveButton("Save") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isNotEmpty()) {
+                    store.saveFolder(folder.copy(name = name))
+                    setupAppGrid()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showNewFolderDialog() {
+        val input = EditText(this).apply { hint = "Folder name" }
+        AlertDialog.Builder(this)
+            .setTitle("New folder")
+            .setView(input)
+            .setPositiveButton("Create") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isNotEmpty()) {
+                    val color = Folders.NEW_FOLDER_COLORS[
+                        store.folders().size % Folders.NEW_FOLDER_COLORS.size
+                    ]
+                    val id = "custom-" + name.lowercase()
+                        .replace(Regex("[^a-z0-9]+"), "-").trim('-') +
+                        "-" + System.currentTimeMillis()
+                    store.saveFolder(Folders.Folder(id, name, color))
+                    setupAppGrid()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    /**
+     * Next companion folder suggestion: first loose app the companion
+     * has a folder guess for (brand folders first — Google apps to
+     * Google, Meta apps to Meta, etc.), not previously dismissed.
+     */
+    private fun nextFolderSuggestion(): Pair<ResolveInfo, Folders.Folder>? {
+        val assignments = store.folderAssignments()
+        val dismissed = store.dismissedFolderSuggestions()
+        val foldersById = store.folders().associateBy { it.id }
+        for (app in loadLaunchableApps()) {
+            val pkg = app.activityInfo.packageName
+            if (assignments.containsKey(pkg) || pkg in dismissed) continue
+            if (pkg == packageName) continue
+            val folderId = Folders.suggestFolderId(
+                pkg, app.loadLabel(packageManager).toString()
+            ) ?: continue
+            val folder = foldersById[folderId] ?: continue
+            return app to folder
+        }
+        return null
+    }
+
+    private fun applyFolderSuggestion() {
+        val (app, folder) = currentFolderSuggestion ?: return
+        val lifetimeBefore = store.lifetimeSp
+        store.assignToFolder(app.activityInfo.packageName, folder.id)
+        val earned = store.earn(Companion.applyHintSp(store.level()))
+        currentFolderSuggestion = null
+        Toast.makeText(
+            this,
+            "${app.loadLabel(packageManager)} → ${folder.name} +$earned SP",
+            Toast.LENGTH_SHORT
+        ).show()
+        announceProgress(lifetimeBefore)
+        setupAppGrid()
+        refreshCompanionPanel()
     }
 
     private fun setupDock() {
@@ -267,6 +429,23 @@ class MainActivity : AppCompatActivity() {
      */
     private fun showHint() {
         val level = store.level()
+        // Companion folder suggestions first: confirm-before-apply,
+        // one at a time, dismissing is permanent for that app.
+        val folderSuggestion = nextFolderSuggestion()
+        if (folderSuggestion != null) {
+            currentFolderSuggestion = folderSuggestion
+            currentSuggestion = null
+            currentHint = null
+            val (app, folder) = folderSuggestion
+            hintText.text = "Your companion suggests putting " +
+                "${app.loadLabel(packageManager)} in your ${folder.name} folder."
+            applyHintButton.text =
+                "Put in ${folder.name} (+${Companion.applyHintSp(level)} SP)"
+            applyHintButton.visibility = View.VISIBLE
+            dismissHintButton.visibility = View.VISIBLE
+            return
+        }
+        currentFolderSuggestion = null
         if (!store.canShowHint()) {
             hintText.text = "No more hints today — your companion already shared " +
                 "${store.hintsShownToday()}."
@@ -277,6 +456,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
+        applyHintButton.text = "Apply hint (+${Companion.applyHintSp(level)} SP)"
         // Weekly suggestion first: little subtle hints through the week,
         // based on how the phone is actually used.
         val suggestion = Suggestions.suggestionFor(store, appCount)

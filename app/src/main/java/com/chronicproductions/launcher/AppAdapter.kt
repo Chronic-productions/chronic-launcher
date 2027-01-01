@@ -23,7 +23,8 @@ class AppAdapter(
     private val context: Context,
     private val apps: List<ResolveInfo>,
     private val look: ThemeRotation.LookTheme = ThemeRotation.lookFor(null),
-    private val onAppClicked: (ResolveInfo) -> Unit
+    private val onAppClicked: (ResolveInfo) -> Unit,
+    private val onAppLongClicked: ((ResolveInfo) -> Unit)? = null
 ) : RecyclerView.Adapter<AppAdapter.AppViewHolder>() {
 
     class AppViewHolder(view: View) : RecyclerView.ViewHolder(view) {
@@ -47,9 +48,16 @@ class AppAdapter(
             if (look.id == "gold") Color.parseColor("#D4AF37") else Color.WHITE
         )
         holder.itemView.setOnClickListener { onAppClicked(app) }
+        holder.itemView.setOnLongClickListener {
+            onAppLongClicked?.invoke(app)
+            onAppLongClicked != null
+        }
     }
 
     override fun getItemCount(): Int = apps.size
+
+    /** Shared with HomeAdapter for loose apps on the home grid. */
+    fun applyIconStylePublic(icon: ImageView) = applyIconStyle(icon, look)
 
     private fun applyIconStyle(icon: ImageView, look: ThemeRotation.LookTheme) {
         if (look.id == "gold") {

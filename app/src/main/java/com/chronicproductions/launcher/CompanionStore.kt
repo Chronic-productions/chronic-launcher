@@ -364,6 +364,72 @@ class CompanionStore(context: Context) {
 
     fun isDockPinned(packageName: String): Boolean = dockPins().contains(packageName)
 
+    // --- App folders (colored, like JP's phone layout) ---
+    // Assignments and custom/renamed folders are local-only prefs;
+    // existing SP/level data is untouched.
+
+    /** packageName -> folderId for apps JP put (or accepted) into a folder. */
+    fun folderAssignments(): Map<String, String> =
+        (prefs.getString(KEY_FOLDER_ASSIGNMENTS, "") ?: "")
+            .split(";").filter { it.contains("=") }
+            .associate { it.substringBefore("=") to it.substringAfter("=") }
+
+    fun folderOf(packageName: String): String? = folderAssignments()[packageName]
+
+    fun assignToFolder(packageName: String, folderId: String) {
+        val updated = folderAssignments() + (packageName to folderId)
+        prefs.edit().putString(
+            KEY_FOLDER_ASSIGNMENTS,
+            updated.entries.joinToString(";") { "${it.key}=${it.value}" }
+        ).apply()
+    }
+
+    fun removeFromFolder(packageName: String) {
+        val updated = folderAssignments() - packageName
+        prefs.edit().putString(
+            KEY_FOLDER_ASSIGNMENTS,
+            updated.entries.joinToString(";") { "${it.key}=${it.value}" }
+        ).apply()
+    }
+
+    /** All folders: defaults, with JP's renames/custom folders merged in. */
+    fun folders(): List<Folders.Folder> {
+        val custom = (prefs.getString(KEY_CUSTOM_FOLDERS, "") ?: "")
+            .split(";").filter { it.count { c -> c == '|' } >= 2 }
+            .map {
+                val parts = it.split("|")
+                Folders.Folder(parts[0], parts[1], parts[2])
+            }
+        val byId = (Folders.DEFAULTS + custom).associateBy { it.id }
+        val order = Folders.DEFAULTS.map { it.id } +
+            custom.map { it.id }.filter { id -> Folders.DEFAULTS.none { it.id == id } }
+        return order.mapNotNull { byId[it] }
+    }
+
+    fun saveFolder(folder: Folders.Folder) {
+        val custom = folders().filter { it.id == folder.id || it !in Folders.DEFAULTS }
+            .associateBy { it.id } + (folder.id to folder)
+        // Keep only folders that differ from (or aren't) defaults.
+        val toStore = custom.values.filter { f ->
+            Folders.DEFAULTS.firstOrNull { it.id == f.id } != f
+        }
+        prefs.edit().putString(
+            KEY_CUSTOM_FOLDERS,
+            toStore.joinToString(";") { "${it.id}|${it.name}|${it.colorHex}" }
+        ).apply()
+    }
+
+    /** Apps JP dismissed a folder suggestion for — never nagged again. */
+    fun dismissedFolderSuggestions(): Set<String> =
+        prefs.getStringSet(KEY_DISMISSED_FOLDER_SUGGESTIONS, emptySet()) ?: emptySet()
+
+    fun dismissFolderSuggestion(packageName: String) {
+        prefs.edit().putStringSet(
+            KEY_DISMISSED_FOLDER_SUGGESTIONS,
+            dismissedFolderSuggestions() + packageName
+        ).apply()
+    }
+
     // --- Suggestion history (so the companion never nags the same one) ---
 
     fun appliedSuggestionIds(): Set<String> =
@@ -416,6 +482,9 @@ class CompanionStore(context: Context) {
         private const val KEY_CURRENT_LOOK = "current_look"
         private const val KEY_GOLD_DEFAULT_APPLIED = "gold_default_applied"
         private const val KEY_LAST_ROTATION_DATE = "last_rotation_date"
+        private const val KEY_FOLDER_ASSIGNMENTS = "folder_assignments"
+        private const val KEY_CUSTOM_FOLDERS = "custom_folders"
+        private const val KEY_DISMISSED_FOLDER_SUGGESTIONS = "dismissed_folder_suggestions"
         private const val KEY_SUGGESTIONS_ENABLED = "suggestions_enabled"
         private const val KEY_SUGGESTION_FREQUENCY = "suggestion_frequency"
         private const val KEY_USAGE_APPS = "usage_apps"
