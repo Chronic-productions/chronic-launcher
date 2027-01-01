@@ -1,5 +1,6 @@
 package com.chronicproductions.launcher
 
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
@@ -7,6 +8,7 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.View
 import android.widget.Button
 import android.widget.ImageView
@@ -14,6 +16,7 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.EditText
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.GridLayoutManager
@@ -46,15 +49,29 @@ class MainActivity : AppCompatActivity() {
     private var cachedApps: List<ResolveInfo>? = null
     private var dockPackages: Set<String> = emptySet()
     private var lastPanelActionAt: Long = 0
+    private var lastNavActionAt: Long = 0
+    private var lastLaunchAt: Long = 0
     private var isResumedNow: Boolean = false
     private var updateCheckInFlight: Boolean = false
     private var pendingUpdate: UpdateChecker.Update? = null
-    private var updatePromptShown: Boolean = false
+    // Date the update prompt last showed in this process. "Later"
+    // snoozes for the day, not forever: this activity is resident
+    // for days, so a once-ever flag meant no re-prompt next day
+    // and no offer of a newer release either.
+    private var updatePromptedOn: String? = null
+    private var currentDialog: AlertDialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         store = CompanionStore(this)
+
+        // A launcher's home screen absorbs Back; the default
+        // handling would finish this activity. Dialogs still
+        // dismiss first via their own cancel handling.
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() { /* stay home */ }
+        })
 
         hintText = findViewById(R.id.hintText)
         applyHintButton = findViewById(R.id.applyHintButton)
@@ -86,10 +103,14 @@ class MainActivity : AppCompatActivity() {
             showHint()
         }
         findViewById<TextView>(R.id.companionIcon).setOnClickListener {
-            showAvatarStageDialog()
+            if (navActionAllowed()) showAvatarStageDialog()
         }
         findViewById<Button>(R.id.settingsButton).setOnClickListener {
-            startActivity(Intent(this, SettingsActivity::class.java))
+            // Double-tap used to stack two Settings instances,
+            // the lower one stale.
+            if (navActionAllowed()) {
+                startActivity(Intent(this, SettingsActivity::class.java))
+            }
         }
 
         // Grid/dock/panel/check-in/rotation/update all run in
@@ -102,15 +123,54 @@ class MainActivity : AppCompatActivity() {
      * is permanent for a folder suggestion JP never saw.
      */
     private fun panelActionAllowed(): Boolean {
-        val now = System.currentTimeMillis()
+        // elapsedRealtime, not wall clock: a clock set backwards
+        // would freeze the panel buttons until it caught up.
+        val now = SystemClock.elapsedRealtime()
         if (now - lastPanelActionAt < 600) return false
         lastPanelActionAt = now
         return true
     }
 
+    /** Same double-tap guard for Settings/avatar navigation. */
+    private fun navActionAllowed(): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastNavActionAt < 600) return false
+        lastNavActionAt = now
+        return true
+    }
+
+    /**
+     * Show a dialog tracked as current, so pressing Home
+     * (onNewIntent) or destroying the activity clears it instead
+     * of leaving it sitting on the home screen / leaking a window.
+     */
+    private fun AlertDialog.Builder.showTracked(): AlertDialog {
+        val dialog = create()
+        currentDialog = dialog
+        dialog.setOnDismissListener {
+            if (currentDialog === dialog) currentDialog = null
+        }
+        dialog.show()
+        return dialog
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // Home pressed while a dialog was open: clear it.
+        currentDialog?.dismiss()
+        currentDialog = null
+    }
+
+    override fun onDestroy() {
+        currentDialog?.dismiss()
+        currentDialog = null
+        super.onDestroy()
+    }
+
     /** Once-a-day update check; prompts only when a newer release exists. */
     private fun checkForUpdate() {
-        if (updateCheckInFlight || updatePromptShown) return
+        if (updateCheckInFlight) return
+        if (updatePromptedOn == LocalDate.now().toString()) return
         updateCheckInFlight = true
         UpdateChecker.check(this, force = false) { result ->
             updateCheckInFlight = false
@@ -127,8 +187,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showUpdatePrompt(update: UpdateChecker.Update) {
-        if (updatePromptShown || isFinishing || isDestroyed) return
-        updatePromptShown = true
+        if (updatePromptedOn == LocalDate.now().toString()) return
+        if (isFinishing || isDestroyed) return
+        updatePromptedOn = LocalDate.now().toString()
         AlertDialog.Builder(this)
             .setTitle("Update available")
             .setMessage(
@@ -141,7 +202,7 @@ class MainActivity : AppCompatActivity() {
                 UpdateChecker.openDownload(this, update)
             }
             .setNegativeButton("Later", null)
-            .show()
+            .showTracked()
     }
 
     override fun onPause() {
@@ -185,9 +246,16 @@ class MainActivity : AppCompatActivity() {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         // One entry per package: apps with several launcher
         // activities otherwise show up duplicated in grid/dock.
+        // The launcher itself is excluded: it listed its own tile,
+        // counted self-taps as usage, and could get suggested
+        // (and pinned) into its own dock. Labels are loaded once
+        // per app for the sort, not on every comparison.
         val apps = packageManager.queryIntentActivities(intent, PackageManager.MATCH_ALL)
+            .filter { it.activityInfo.packageName != packageName }
             .distinctBy { it.activityInfo.packageName }
-            .sortedBy { it.loadLabel(packageManager).toString().lowercase() }
+            .map { it to it.loadLabel(packageManager).toString().lowercase() }
+            .sortedBy { it.second }
+            .map { it.first }
         cachedApps = apps
         return apps
     }
@@ -217,7 +285,8 @@ class MainActivity : AppCompatActivity() {
             onFolderClicked = { folder, folderApps -> showFolderDialog(folder, folderApps) },
             onFolderLongClicked = { folder -> showFolderOptionsDialog(folder) },
             fontName = store.currentFont,
-            iconName = store.currentIcon
+            iconName = store.currentIcon,
+            span = span
         )
         if (scrollState != null) {
             grid.layoutManager?.onRestoreInstanceState(scrollState)
@@ -234,15 +303,20 @@ class MainActivity : AppCompatActivity() {
             ).show()
             return
         }
+        val pad = (16 * resources.displayMetrics.density).toInt()
         val grid = RecyclerView(this).apply {
             layoutManager = GridLayoutManager(this@MainActivity, 4)
-            setPadding(24, 24, 24, 24)
+            setPadding(pad, pad, pad, pad)
         }
         val dialog = AlertDialog.Builder(this)
             .setTitle(folder.name)
             .setView(grid)
             .setNegativeButton("Close", null)
             .create()
+        currentDialog = dialog
+        dialog.setOnDismissListener {
+            if (currentDialog === dialog) currentDialog = null
+        }
         grid.adapter = AppAdapter(
             this, apps, store.currentLook(),
             onAppClicked = { app -> dialog.dismiss(); launchApp(app) },
@@ -287,7 +361,7 @@ class MainActivity : AppCompatActivity() {
                 refreshCompanionPanel()
             }
             .setNegativeButton("Cancel", null)
-            .show()
+            .showTracked()
     }
 
     /** Long-press a folder: rename it, or create a new colored folder. */
@@ -298,7 +372,7 @@ class MainActivity : AppCompatActivity() {
                 if (which == 0) showRenameFolderDialog(folder) else showNewFolderDialog()
             }
             .setNegativeButton("Cancel", null)
-            .show()
+            .showTracked()
     }
 
     private fun showRenameFolderDialog(folder: Folders.Folder) {
@@ -333,7 +407,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             .setNegativeButton("Cancel", null)
-            .show()
+            .showTracked()
     }
 
     private fun showNewFolderDialog() {
@@ -373,7 +447,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             .setNegativeButton("Cancel", null)
-            .show()
+            .showTracked()
     }
 
     /**
@@ -424,6 +498,10 @@ class MainActivity : AppCompatActivity() {
         // Dock: apps the companion pinned there first (from a dock
         // suggestion), then the first apps in alphabetical order for v1.
         val allApps = loadLaunchableApps()
+        // Dead pins (uninstalled apps) must not keep their slots.
+        store.pruneDockPins(
+            allApps.map { it.activityInfo.packageName }.toSet()
+        )
         appCount = allApps.size
         val pinned = store.dockPins().mapNotNull { pkg ->
             allApps.firstOrNull { it.activityInfo.packageName == pkg }
@@ -437,29 +515,88 @@ class MainActivity : AppCompatActivity() {
         dockPackages = dockApps.map { it.activityInfo.packageName }.toSet()
         val dock = findViewById<RecyclerView>(R.id.dockGrid)
         dock.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        // Slot width shares the screen (minus root padding) so
+        // all 4 dock apps fit at any width/display zoom.
+        val slotWidth = (resources.displayMetrics.widthPixels -
+            (32 * resources.displayMetrics.density).toInt()) / 4
         dock.adapter = AppAdapter(
             this, dockApps, store.currentLook(),
             onAppClicked = { app -> launchApp(app) },
+            onAppLongClicked = { app -> showDockOptionsDialog(app) },
             dock = true,
             fontName = store.currentFont,
-            iconName = store.currentIcon
+            iconName = store.currentIcon,
+            itemWidthPx = slotWidth
         )
     }
 
+    /** Long-press a dock app: pin it there, or remove its pin. */
+    private fun showDockOptionsDialog(app: ResolveInfo) {
+        val pkg = app.activityInfo.packageName
+        val label = app.loadLabel(packageManager).toString()
+        val pinned = store.isDockPinned(pkg)
+        AlertDialog.Builder(this)
+            .setTitle(label)
+            .setItems(
+                arrayOf(if (pinned) "Remove from dock" else "Pin to dock")
+            ) { _, _ ->
+                if (pinned) store.removeDockPin(pkg) else store.pinToDock(pkg)
+                Toast.makeText(
+                    this,
+                    if (pinned) "$label removed from dock" else "$label pinned to dock",
+                    Toast.LENGTH_SHORT
+                ).show()
+                setupDock()
+                refreshCompanionPanel()
+            }
+            .setNegativeButton("Cancel", null)
+            .showTracked()
+    }
+
     private fun launchApp(app: ResolveInfo) {
-        // Record the launch locally: the companion learns which apps get
-        // opened and when, so its weekly suggestions match real use.
-        store.recordAppLaunch(
-            app.activityInfo.packageName,
-            app.loadLabel(packageManager).toString()
-        )
-        val intent = packageManager.getLaunchIntentForPackage(app.activityInfo.packageName)
-        try {
-            if (intent != null) startActivity(intent)
-            else Toast.makeText(this, "Can't open that app", Toast.LENGTH_SHORT).show()
+        // Double-tap must not launch twice / double-count usage.
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastLaunchAt < 600) return
+        lastLaunchAt = now
+        val pkg = app.activityInfo.packageName
+        // Launch the exact activity the tile shows (label/icon
+        // come from it); fall back to the package launch intent.
+        val componentIntent = Intent(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_LAUNCHER)
+            .setComponent(ComponentName(pkg, app.activityInfo.name))
+            .addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+            )
+        val launched = try {
+            startActivity(componentIntent)
+            true
         } catch (e: Exception) {
-            // App uninstalled/disabled between loading the grid and tapping.
+            val fallback = packageManager.getLaunchIntentForPackage(pkg)
+            try {
+                if (fallback != null) {
+                    startActivity(fallback)
+                    true
+                } else {
+                    false
+                }
+            } catch (e2: Exception) {
+                false
+            }
+        }
+        if (launched) {
+            // Record only real launches: the companion learns
+            // which apps get opened and when, so its weekly
+            // suggestions match real use. Failed/stale taps used
+            // to count too.
+            store.recordAppLaunch(
+                pkg,
+                app.loadLabel(packageManager).toString()
+            )
+        } else {
+            // App uninstalled/disabled between loading and tapping.
             Toast.makeText(this, "Can't open that app", Toast.LENGTH_SHORT).show()
+            cachedApps = null
             setupAppGrid()
             setupDock()
         }
@@ -618,7 +755,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             .setNegativeButton("Close", null)
-            .show()
+            .showTracked()
     }
 
     private fun showAvatarStyleDialog(stage: Companion.EvolutionStage) {
@@ -629,7 +766,7 @@ class MainActivity : AppCompatActivity() {
                 showAvatarColorDialog(stage, styles[which].id)
             }
             .setNegativeButton("Cancel", null)
-            .show()
+            .showTracked()
     }
 
     private fun showAvatarColorDialog(stage: Companion.EvolutionStage, styleId: String) {
@@ -657,7 +794,7 @@ class MainActivity : AppCompatActivity() {
                 refreshCompanionPanel()
             }
             .setNegativeButton("Cancel", null)
-            .show()
+            .showTracked()
     }
 
     /**

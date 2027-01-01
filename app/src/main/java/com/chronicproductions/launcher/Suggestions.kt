@@ -159,16 +159,19 @@ object Suggestions {
     ): Suggestion? {
         if (level < 5) return null
         val morning = if (useTopApp) null else store.morningApp()
-        val pick = morning ?: store.topApps(5).firstOrNull { (pkg, _) ->
+        // Morning app first, then most-opened: if the morning app
+        // is gone/already docked, fall through instead of giving
+        // up. Usage history outlives uninstalls; never suggest
+        // docking an app that is gone, pinned, or already docked.
+        // (installedPackages excludes the launcher itself, so it
+        // can never suggest docking Chronic Launcher.)
+        val candidates = listOfNotNull(morning) + store.topApps(10)
+        val pick = candidates.firstOrNull { (pkg, _) ->
             (installedPackages == null || pkg in installedPackages) &&
                 pkg !in dockPackages && !store.isDockPinned(pkg)
         } ?: return null
         val (pkg, label) = pick
-        // Usage history outlives uninstalls; never suggest docking an
-        // app that is gone, already pinned, or already in the dock.
-        if (installedPackages != null && pkg !in installedPackages) return null
-        if (store.isDockPinned(pkg) || pkg in dockPackages) return null
-        val whenText = if (morning != null) "most mornings" else "most often"
+        val whenText = if (pick == morning) "most mornings" else "most often"
         val base = if (level >= 10) {
             "You open $label $whenText — put it in your dock so it's one tap away?"
         } else {

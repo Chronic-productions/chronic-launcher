@@ -75,10 +75,15 @@ object UpdateChecker {
         executor.execute {
             val fetched = runCatching { fetchLatest(current) }
             // Stamp the once-a-day throttle only on a definitive
-            // answer. A failed check retries next launch, and so
-            // does a newer release whose APK asset has not attached
-            // yet (the publish flow creates that window every time).
-            val definitive = fetched.getOrNull()?.let { !it.second } ?: false
+            // "up to date". A failed check retries next launch, a
+            // newer release whose APK has not attached yet retries
+            // (the publish flow creates that window every time),
+            // and a found update retries too — otherwise the
+            // prompt is lost for the day if the activity is
+            // recreated before JP sees it. MainActivity guards
+            // against re-prompting the same day in one process.
+            val definitive = fetched.getOrNull()
+                ?.let { it.first == null && !it.second } ?: false
             if (definitive) {
                 prefs.edit().putString(KEY_LAST_CHECK, today).apply()
             }
@@ -97,11 +102,23 @@ object UpdateChecker {
      */
     private fun fetchLatest(current: String): Pair<Update?, Boolean> {
         val connection = URL(RELEASES_API).openConnection() as HttpURLConnection
+        try {
+            return fetchLatest(connection, current)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun fetchLatest(
+        connection: HttpURLConnection,
+        current: String
+    ): Pair<Update?, Boolean> {
         connection.setRequestProperty("Accept", "application/vnd.github+json")
         connection.setRequestProperty("User-Agent", "chronic-launcher")
         connection.connectTimeout = 8000
         connection.readTimeout = 8000
         if (connection.responseCode != 200) {
+            connection.errorStream?.close()
             throw IllegalStateException("GitHub API ${connection.responseCode}")
         }
         val body = connection.inputStream.bufferedReader().use { it.readText() }

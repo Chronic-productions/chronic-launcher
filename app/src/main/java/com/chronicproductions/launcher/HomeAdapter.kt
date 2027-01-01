@@ -28,8 +28,13 @@ class HomeAdapter(
     private val onFolderClicked: (Folders.Folder, List<ResolveInfo>) -> Unit,
     private val onFolderLongClicked: (Folders.Folder) -> Unit,
     private val fontName: String? = null,
-    private val iconName: String? = null
+    private val iconName: String? = null,
+    // Grid span: at 5 columns the fixed 56dp folder tile clipped
+    // on ~360dp-wide phones, so the tile shrinks with the span.
+    private val span: Int = 4
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+
+    private val labelCache = mutableMapOf<String, CharSequence>()
 
     private class FolderHolder(view: View) : RecyclerView.ViewHolder(view) {
         val tile: View = view.findViewById(R.id.folderTile)
@@ -61,21 +66,28 @@ class HomeAdapter(
             val (folder, apps) = folders[position]
             holder.label.text = folder.name
             holder.label.typeface = AppAdapter.typefaceFor(fontName)
+            val density = context.resources.displayMetrics.density
+            val tileDp = if (span >= 5) 44 else 56
+            holder.tile.layoutParams = holder.tile.layoutParams.apply {
+                width = (tileDp * density).toInt()
+                height = (tileDp * density).toInt()
+            }
             holder.tile.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = 28f
+                cornerRadius = 14f * density
                 setColor(Color.parseColor(folder.colorHex))
             }
             // Mini icons of the first apps inside, real colors so the
             // folder contents are recognizable at a glance.
             holder.miniIcons.removeAllViews()
-            val miniSize = (20 * context.resources.displayMetrics.density).toInt()
+            val miniSize = ((if (span >= 5) 16 else 20) * density).toInt()
+            val miniMargin = (1 * density).toInt()
             apps.take(4).forEach { app ->
                 val mini = ImageView(context).apply {
                     layoutParams = GridLayout.LayoutParams().apply {
                         width = miniSize
                         height = miniSize
-                        setMargins(2, 2, 2, 2)
+                        setMargins(miniMargin, miniMargin, miniMargin, miniMargin)
                     }
                     setImageDrawable(app.loadIcon(context.packageManager))
                 }
@@ -91,11 +103,10 @@ class HomeAdapter(
             val pm = context.packageManager
             holder.icon.setImageDrawable(app.loadIcon(pm))
             // Reuse the gold-on-black (or current look) icon treatment.
-            AppAdapter(
-                context, listOf(app), look, onAppClicked,
-                fontName = fontName, iconName = iconName
-            ).applyIconStylePublic(holder.icon)
-            holder.label.text = app.loadLabel(pm)
+            AppAdapter.styleIcon(holder.icon, look, iconName)
+            holder.label.text = labelCache.getOrPut(app.activityInfo.packageName) {
+                app.loadLabel(pm)
+            }
             holder.label.typeface = AppAdapter.typefaceFor(fontName)
             holder.label.setTextColor(
                 if (look.id == "gold") Color.parseColor("#D4AF37") else Color.WHITE

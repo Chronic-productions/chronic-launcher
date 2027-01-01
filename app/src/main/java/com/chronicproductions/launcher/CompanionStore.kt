@@ -122,16 +122,6 @@ class CompanionStore(context: Context) {
         return added
     }
 
-    /** Earn ignoring the daily cap, not counted toward it (check-in). */
-    private fun earnUncapped(amount: Int): Int {
-        if (amount <= 0) return 0
-        prefs.edit()
-            .putInt(KEY_LIFETIME_SP, lifetimeSp + amount)
-            .putInt(KEY_BALANCE_SP, balanceSp + amount)
-            .apply()
-        return amount
-    }
-
     /**
      * Evolution bonus. Bypasses the daily cap and is awarded once
      * per evolution stage reached (Glow +100, Flare +150, Nova +200,
@@ -218,20 +208,28 @@ class CompanionStore(context: Context) {
         val last = prefs.getString(KEY_LAST_CHECKIN, null)
             ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
         if (last == today) return 0
-        streakDays = when {
+        val newStreak = when {
             last == null -> 1
             last == today.minusDays(1) -> streakDays + 1
             else -> 1
         }
-        prefs.edit().putString(KEY_LAST_CHECKIN, todayStr).apply()
         val level = level()
         // Check-in always pays: it bypasses the daily cap (like the
         // evolution bonus), so staying up past midnight earning
         // customization SP cannot silently zero it.
-        var earned = earnUncapped(CompanionLogic.checkInSp(level))
-        if (streakDays % CompanionLogic.STREAK_BONUS_DAYS == 0) {
-            earned += earnUncapped(CompanionLogic.streakBonusSp(level))
+        var earned = CompanionLogic.checkInSp(level)
+        if (newStreak % CompanionLogic.STREAK_BONUS_DAYS == 0) {
+            earned += CompanionLogic.streakBonusSp(level)
         }
+        // One editor for streak + date + SP, so a process death
+        // mid-check-in cannot persist the date without the SP
+        // (lost check-in) or the SP without the date (double pay).
+        prefs.edit()
+            .putInt(KEY_STREAK_DAYS, newStreak)
+            .putString(KEY_LAST_CHECKIN, todayStr)
+            .putInt(KEY_LIFETIME_SP, lifetimeSp + earned)
+            .putInt(KEY_BALANCE_SP, balanceSp + earned)
+            .apply()
         return earned
     }
 
@@ -314,18 +312,26 @@ class CompanionStore(context: Context) {
         val daysSince = ChronoUnit.DAYS.between(last, today)
         if (daysSince < rotationIntervalDays) return null
         val next = ThemeRotation.nextLook(currentLookId)
-        currentLookId = next.id
-        lastRotationDate = today.toString()
-        prefs.edit().putString(KEY_LAST_AUTO_ROTATION_DATE, today.toString()).apply()
+        saveLook(next.id, today, autoRotated = true)
         return next
     }
 
     /** Change the look right now. Free — rotation never costs SP. */
     fun rotateNow(today: LocalDate = LocalDate.now()): ThemeRotation.LookTheme {
         val next = ThemeRotation.nextLook(currentLookId)
-        currentLookId = next.id
-        lastRotationDate = today.toString()
+        saveLook(next.id, today, autoRotated = false)
         return next
+    }
+
+    /** Look + rotation date in one editor (never half-persisted). */
+    private fun saveLook(lookId: String, today: LocalDate, autoRotated: Boolean) {
+        val editor = prefs.edit()
+            .putString(KEY_CURRENT_LOOK, lookId)
+            .putString(KEY_LAST_ROTATION_DATE, today.toString())
+        if (autoRotated) {
+            editor.putString(KEY_LAST_AUTO_ROTATION_DATE, today.toString())
+        }
+        editor.apply()
     }
 
     /**
@@ -334,8 +340,7 @@ class CompanionStore(context: Context) {
      * JP's pick a day later just because the interval had elapsed.
      */
     fun setLook(lookId: String, today: LocalDate = LocalDate.now()) {
-        currentLookId = ThemeRotation.lookFor(lookId).id
-        lastRotationDate = today.toString()
+        saveLook(ThemeRotation.lookFor(lookId).id, today, autoRotated = false)
     }
 
     // --- Daily backgrounds (code-generated cosmic variants) ---
@@ -480,6 +485,26 @@ class CompanionStore(context: Context) {
 
     fun isDockPinned(packageName: String): Boolean = dockPins().contains(packageName)
 
+    /** Remove a dock pin by hand (long-press a dock app). */
+    fun removeDockPin(packageName: String) {
+        prefs.edit()
+            .putString(KEY_DOCK_PINS, (dockPins() - packageName).joinToString(","))
+            .apply()
+    }
+
+    /**
+     * Drop pins for apps that are no longer installed. Dead pins
+     * used to keep occupying slots, so the dock looked 3-pinned
+     * while the next pin evicted the oldest live pin.
+     */
+    fun pruneDockPins(installedPackages: Set<String>) {
+        val pins = dockPins()
+        val live = pins.filter { it in installedPackages }
+        if (live.size != pins.size) {
+            prefs.edit().putString(KEY_DOCK_PINS, live.joinToString(",")).apply()
+        }
+    }
+
     // --- App folders (colored, like JP's phone layout) ---
     // Assignments and custom/renamed folders are local-only prefs;
     // existing SP/level data is untouched.
@@ -550,7 +575,10 @@ class CompanionStore(context: Context) {
 
     /** Folder name as it will actually be stored (delimiters stripped). */
     fun cleanFolderName(name: String): String =
-        name.replace(Regex("[;|=]"), " ").trim()
+        name.replace(Regex("[;|=]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(40)
 
     /** True if another folder already uses this name (any case). */
     fun folderNameTaken(name: String, exceptId: String? = null): Boolean =

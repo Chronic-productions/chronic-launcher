@@ -28,6 +28,8 @@ import androidx.appcompat.app.AppCompatActivity
 class SettingsActivity : AppCompatActivity() {
 
     private lateinit var store: CompanionStore
+    private var isResumedNow: Boolean = false
+    private var pendingUpdateResult: UpdateChecker.Result? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -45,6 +47,8 @@ class SettingsActivity : AppCompatActivity() {
         setupUpdateButton()
 
         findViewById<Button>(R.id.backButton).setOnClickListener { finish() }
+        // (onResume below refreshes shop/folders/avatars, so a
+        // stacked or returning Settings never shows stale state.)
         setupShopButton(R.id.buyFontButton, Companion.UnlockType.FONT_PACK, "font-pack")
         setupShopButton(R.id.buyIconButton, Companion.UnlockType.ICON_PACK, "icon-pack")
         setupShopButton(R.id.buyLayoutButton, Companion.UnlockType.LAYOUT, "layout-pack")
@@ -94,6 +98,9 @@ class SettingsActivity : AppCompatActivity() {
         // the balance/upgrades header never goes stale after an earn.
         val bonus = store.reconcileEvolutionBonus()
         refreshShop()
+        // A stage crossed here unlocks its avatar button at once,
+        // not only after leaving and re-entering Settings.
+        refreshAvatars()
         return if (bonus > 0) {
             "$feedback Evolved into ${store.stage().name}! (+$bonus SP bonus)"
         } else {
@@ -110,31 +117,58 @@ class SettingsActivity : AppCompatActivity() {
             status.text = "Checking for updates…"
             checkButton.isEnabled = false
             UpdateChecker.check(this, force = true) { result ->
-                checkButton.isEnabled = true
                 if (isFinishing || isDestroyed) return@check
-                val update = result.update
-                if (result.failed) {
-                    // Never claim "up to date" when the check failed.
-                    status.text = "Couldn't check for updates — " +
-                        "try again when you're online"
-                } else if (update == null) {
-                    status.text = "Version ${UpdateChecker.currentVersion(this)} — up to date"
-                } else {
-                    status.text = "Update available: ${update.tag}"
-                    AlertDialog.Builder(this)
-                        .setTitle("Update available")
-                        .setMessage(
-                            "Chronic Launcher ${update.tag} is out. Download " +
-                                "and install it over this version — your " +
-                                "level and folders stay."
-                        )
-                        .setPositiveButton("Download") { _, _ ->
-                            UpdateChecker.openDownload(this, update)
-                        }
-                        .setNegativeButton("Later", null)
-                        .show()
+                if (!isResumedNow) {
+                    // Don't stack a dialog on a paused Settings;
+                    // show the result when JP comes back.
+                    pendingUpdateResult = result
+                    return@check
                 }
+                showUpdateResult(result)
             }
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        isResumedNow = false
+    }
+
+    override fun onResume() {
+        super.onResume()
+        isResumedNow = true
+        // Refresh everything an earn/change elsewhere may have
+        // moved, so this screen never shows stale state.
+        refreshShop()
+        refreshFolders()
+        refreshAvatars()
+        pendingUpdateResult?.let { pendingUpdateResult = null; showUpdateResult(it) }
+    }
+
+    private fun showUpdateResult(result: UpdateChecker.Result) {
+        val status = findViewById<TextView>(R.id.updateStatus)
+        findViewById<Button>(R.id.checkUpdatesButton).isEnabled = true
+        val update = result.update
+        if (result.failed) {
+            // Never claim "up to date" when the check failed.
+            status.text = "Couldn't check for updates — " +
+                "try again when you're online"
+        } else if (update == null) {
+            status.text = "Version ${UpdateChecker.currentVersion(this)} — up to date"
+        } else {
+            status.text = "Update available: ${update.tag}"
+            AlertDialog.Builder(this)
+                .setTitle("Update available")
+                .setMessage(
+                    "Chronic Launcher ${update.tag} is out. Download " +
+                        "and install it over this version — your " +
+                        "level and folders stay."
+                )
+                .setPositiveButton("Download") { _, _ ->
+                    UpdateChecker.openDownload(this, update)
+                }
+                .setNegativeButton("Later", null)
+                .show()
         }
     }
 
