@@ -108,6 +108,15 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Daily check-in also here: the launcher process can stay
+        // alive across midnight, so onCreate alone would skip days.
+        // dailyCheckIn() itself guards to once per day.
+        val lifetimeBefore = store.lifetimeSp
+        val checkIn = store.dailyCheckIn()
+        if (checkIn > 0) {
+            Toast.makeText(this, "Daily check-in +$checkIn SP", Toast.LENGTH_SHORT).show()
+            announceProgress(lifetimeBefore)
+        }
         // Re-applies the current look (in case rotation settings or the
         // "Change my look now" button were used in Settings).
         setupAppGrid()
@@ -179,9 +188,21 @@ class MainActivity : AppCompatActivity() {
         AlertDialog.Builder(this)
             .setTitle("Move $label to…")
             .setItems(folders.map { it.name }.toTypedArray()) { _, which ->
+                // Organizing by hand earns SP too — doing what the
+                // companion asks should pay however it is done.
+                val alreadyThere =
+                    store.folderOf(app.activityInfo.packageName) == folders[which].id
                 store.assignToFolder(app.activityInfo.packageName, folders[which].id)
-                Toast.makeText(this, "$label → ${folders[which].name}", Toast.LENGTH_SHORT).show()
+                val requested = Companion.customizationSp(store.level())
+                val earned = if (alreadyThere) 0 else store.earn(requested)
+                val feedback = if (alreadyThere) "already there"
+                    else store.awardFeedback(requested, earned)
+                Toast.makeText(
+                    this, "$label → ${folders[which].name} $feedback",
+                    Toast.LENGTH_SHORT
+                ).show()
                 setupAppGrid()
+                refreshCompanionPanel()
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -205,9 +226,16 @@ class MainActivity : AppCompatActivity() {
             .setView(input)
             .setPositiveButton("Save") { _, _ ->
                 val name = input.text.toString().trim()
-                if (name.isNotEmpty()) {
+                if (name.isNotEmpty() && name != folder.name) {
                     store.saveFolder(folder.copy(name = name))
+                    val requested = Companion.customizationSp(store.level())
+                    Toast.makeText(
+                        this, "Folder renamed " +
+                            store.awardFeedback(requested, store.earn(requested)),
+                        Toast.LENGTH_SHORT
+                    ).show()
                     setupAppGrid()
+                    refreshCompanionPanel()
                 }
             }
             .setNegativeButton("Cancel", null)
@@ -229,7 +257,14 @@ class MainActivity : AppCompatActivity() {
                         .replace(Regex("[^a-z0-9]+"), "-").trim('-') +
                         "-" + System.currentTimeMillis()
                     store.saveFolder(Folders.Folder(id, name, color))
+                    val requested = Companion.customizationSp(store.level())
+                    Toast.makeText(
+                        this, "Folder created " +
+                            store.awardFeedback(requested, store.earn(requested)),
+                        Toast.LENGTH_SHORT
+                    ).show()
                     setupAppGrid()
+                    refreshCompanionPanel()
                 }
             }
             .setNegativeButton("Cancel", null)
@@ -262,11 +297,13 @@ class MainActivity : AppCompatActivity() {
         val (app, folder) = currentFolderSuggestion ?: return
         val lifetimeBefore = store.lifetimeSp
         store.assignToFolder(app.activityInfo.packageName, folder.id)
-        val earned = store.earn(Companion.applyHintSp(store.level()))
+        val requested = Companion.applyHintSp(store.level())
+        val earned = store.earn(requested)
         currentFolderSuggestion = null
         Toast.makeText(
             this,
-            "${app.loadLabel(packageManager)} → ${folder.name} +$earned SP",
+            "${app.loadLabel(packageManager)} → ${folder.name} " +
+                store.awardFeedback(requested, earned),
             Toast.LENGTH_SHORT
         ).show()
         announceProgress(lifetimeBefore)
@@ -347,7 +384,8 @@ class MainActivity : AppCompatActivity() {
         applyLook(store.currentLook())
 
         findViewById<TextView>(R.id.spBalance).text =
-            "${store.balanceSp} SP · ${store.lifetimeSp} lifetime"
+            "${store.balanceSp} SP · ${store.lifetimeSp} lifetime · " +
+                "${store.earnedToday()}/${store.dailyCap()} today"
 
         // Progress bar fills toward the next level; the line under
         // it also counts down to the next evolution.
@@ -475,8 +513,11 @@ class MainActivity : AppCompatActivity() {
                     stage.name,
                     CompanionAvatars.Avatar(styleId, colors[which].first)
                 )
+                val requested = Companion.customizationSp(store.level())
                 Toast.makeText(
-                    this, "${stage.name} avatar updated", Toast.LENGTH_SHORT
+                    this, "${stage.name} avatar updated " +
+                        store.awardFeedback(requested, store.earn(requested)),
+                    Toast.LENGTH_SHORT
                 ).show()
                 refreshCompanionPanel()
             }
@@ -561,7 +602,8 @@ class MainActivity : AppCompatActivity() {
     private fun applyCurrentSuggestion() {
         val suggestion = currentSuggestion ?: return
         val lifetimeBefore = store.lifetimeSp
-        val earned = store.earn(Companion.applyHintSp(store.level()))
+        val requested = Companion.applyHintSp(store.level())
+        val earned = store.earn(requested)
         when (val action = suggestion.action) {
             is Suggestions.Action.DockApp -> store.pinToDock(action.packageName)
             is Suggestions.Action.ApplyFont -> store.currentFont = action.fontName
@@ -577,7 +619,8 @@ class MainActivity : AppCompatActivity() {
         store.recordSuggestionApplied(suggestion.id)
         store.markSuggestionShown(suggestion.id)
         store.markHintShown()
-        Toast.makeText(this, "Suggestion applied +$earned SP", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Suggestion applied " +
+            store.awardFeedback(requested, earned), Toast.LENGTH_SHORT).show()
         announceProgress(lifetimeBefore)
         refreshCompanionPanel()
     }
@@ -586,7 +629,8 @@ class MainActivity : AppCompatActivity() {
         val hint = currentHint ?: return
         // Applying a hint earns SP and records the suggested item as in use.
         val lifetimeBefore = store.lifetimeSp
-        val earned = store.earn(Companion.applyHintSp(store.level()))
+        val requested = Companion.applyHintSp(store.level())
+        val earned = store.earn(requested)
         when (hint.kind) {
             "font" -> store.currentFont = hint.about
             "icon" -> store.currentIcon = hint.about
@@ -596,7 +640,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
         store.markHintShown()
-        Toast.makeText(this, "Hint applied +$earned SP", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Hint applied " +
+            store.awardFeedback(requested, earned), Toast.LENGTH_SHORT).show()
         announceProgress(lifetimeBefore)
         refreshCompanionPanel()
     }

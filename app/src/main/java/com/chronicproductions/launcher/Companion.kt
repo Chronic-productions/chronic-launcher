@@ -75,7 +75,7 @@ object Companion {
     const val SP_APPLY_HINT = 15
     const val SP_CUSTOMIZATION = 10
     const val SP_STREAK_BONUS = 25
-    const val DAILY_EARN_CAP = 50
+    const val DAILY_EARN_CAP = 200
     const val STREAK_BONUS_DAYS = 7
 
     /** Daily check-in SP: +5, rising to +10 at level 65. */
@@ -95,16 +95,18 @@ object Companion {
     }
 
     /**
-     * Daily earning cap. Starts at 50 SP so progress stays steady and
-     * grinding does not work, then rises as the companion grows:
-     * 65 at level 25, 80 at 50, 100 at 75, and 125 at 99.
+     * Daily earning cap. Starts at a generous 200 SP (raised Jan 2027:
+     * the old 50 cap silently zeroed awards after ~3 folder suggestions,
+     * so doing what the companion asked often paid nothing), then rises
+     * as the companion grows: 260 at level 25, 325 at 50, 400 at 75,
+     * and 500 at 99.
      * Evolution bonuses bypass the cap.
      */
     fun dailyEarnCap(level: Int): Int = when {
-        level >= MAX_LEVEL -> 125
-        level >= 75 -> 100
-        level >= 50 -> 80
-        level >= 25 -> 65
+        level >= MAX_LEVEL -> 500
+        level >= 75 -> 400
+        level >= 50 -> 325
+        level >= 25 -> 260
         else -> DAILY_EARN_CAP
     }
 
@@ -207,7 +209,7 @@ object Companion {
             hintStyle = "Proactive suggestions and up to three hints a day. The companion at its best.",
             abilities = listOf(
                 "Proactive suggestions", "Three hints a day",
-                "Highest daily SP cap (125)"
+                "Highest daily SP cap (500)"
             ),
             maxHintsPerDay = 3
         )
@@ -242,13 +244,13 @@ object Companion {
         LevelPerk(5, "Memory", "Remembers a preference — dock suggestions unlock."),
         LevelPerk(10, "Combos", "Combo hints, theme and layout suggestions unlock."),
         LevelPerk(15, "Sets", "Suggestions chain into font + icon + layout sets."),
-        LevelPerk(25, "Steady earner", "Daily SP cap rises from 50 to 65."),
+        LevelPerk(25, "Steady earner", "Daily SP cap rises from 200 to 260."),
         LevelPerk(35, "Streak keeper", "7-day streak bonus rises from +25 to +35 SP."),
         LevelPerk(45, "Restyler", "Customization changes earn +15 SP instead of +10."),
-        LevelPerk(50, "Big earner", "Daily SP cap rises from 65 to 80."),
+        LevelPerk(50, "Big earner", "Daily SP cap rises from 260 to 325."),
         LevelPerk(65, "Early riser", "Daily check-in earns +10 SP instead of +5."),
         LevelPerk(70, "Streak master", "7-day streak bonus rises from +35 to +50 SP."),
-        LevelPerk(75, "Top earner", "Daily SP cap rises from 80 to 100."),
+        LevelPerk(75, "Top earner", "Daily SP cap rises from 325 to 400."),
         LevelPerk(85, "Sharp hints", "Applying a hint or suggestion earns +20 SP instead of +15.")
     )
 

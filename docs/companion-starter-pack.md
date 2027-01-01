@@ -27,7 +27,7 @@ Two numbers matter, and they are tracked separately:
 | 7-day streak of opening the launcher | +25 bonus |
 | Evolve (levels 20/40/60/80/99) | +100 / +150 / +200 / +300 / +500 bonus |
 
-- Daily earning cap: 50 SP at first, rising with level perks to 125 SP at level 99. This keeps progress steady and stops grinding.
+- Daily earning cap: 200 SP at first, rising with level perks to 500 SP at level 99. This keeps progress steady and stops grinding.
 - A first unlock is reachable in about 2 days of normal use.
 
 ### Spending SP
@@ -71,8 +71,8 @@ moment its level is reached, and pays a one-time SP bonus
 - Between evolutions, **level perks** unlock automatically:
   Memory at level 5 (dock suggestions), Combos at 10 (combo hints,
   themes, layouts), Sets at 15 (font + icon + layout sets), then
-  bigger earnings — daily cap 50 → 65 at 25, → 80 at 50, → 100 at
-  75, → 125 at 99; streak bonus +35 at 35 and +50 at 70;
+  bigger earnings — daily cap 200 → 260 at 25, → 325 at 50, → 400 at
+  75, → 500 at 99; streak bonus +35 at 35 and +50 at 70;
   customization +15 SP from 45; check-in +10 SP from 65; applying a
   hint +20 SP from 85.
 - The unlock shop sells **companion upgrades**: cosmetic unlocks

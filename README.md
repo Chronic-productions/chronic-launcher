@@ -103,7 +103,7 @@ how it talks (terse → helpful → playful → confident → wise).
 Between evolutions, **level perks** unlock on their own: Memory at
 level 5 (dock suggestions), Combos at 10 (combo hints, themes,
 layouts), Sets at 15, then bigger earnings — the daily SP cap rises
-50 → 65 (level 25) → 80 (50) → 100 (75) → 125 (99), the streak
+200 → 260 (level 25) → 325 (50) → 400 (75) → 500 (99), the streak
 bonus grows at 35 and 70, customization earns +15 SP from 45,
 check-in earns +10 from 65, and applying a hint earns +20 from 85.
 
@@ -123,7 +123,7 @@ at 70, Quasar Beam at 85, and the Zenith Crown at 99).
 | 7-day streak of opening the launcher | +25 bonus |
 | Evolve (levels 20/40/60/80/99) | +100 / +150 / +200 / +300 / +500 bonus |
 
-Daily earning cap: 50 SP at first, rising with level perks to 125 SP at
+Daily earning cap: 200 SP at first, rising with level perks to 500 SP at
 level 99 (evolution bonuses are not capped).
 
 ### Spending skill points

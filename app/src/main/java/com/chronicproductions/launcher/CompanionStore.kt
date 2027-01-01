@@ -71,16 +71,37 @@ class CompanionStore(context: Context) {
 
     /**
      * Earn SP, respecting the daily cap for the current level
-     * (50 SP at first, rising with level perks — see
+     * (200 SP at first, rising with level perks — see
      * [Companion.dailyEarnCap]). Returns the SP actually added.
      * Evolution bonuses bypass the cap (see [awardEvolutionBonus]).
      */
-    fun earn(amount: Int, today: String = LocalDate.now().toString()): Int {
-        val earnedToday = if (prefs.getString(KEY_EARN_DATE, "") == today) {
+    /** SP earned so far today (0 on a new day). */
+    fun earnedToday(today: String = LocalDate.now().toString()): Int =
+        if (prefs.getString(KEY_EARN_DATE, "") == today) {
             prefs.getInt(KEY_EARNED_TODAY, 0)
         } else {
             0
         }
+
+    /** Today's daily earn cap for the current level. */
+    fun dailyCap(): Int = CompanionLogic.dailyEarnCap(level())
+
+    /** SP still earnable today before the daily cap. */
+    fun capRemainingToday(): Int = (dailyCap() - earnedToday()).coerceAtLeast(0)
+
+    /**
+     * Feedback suffix for an award: "+15 SP", or an explicit cap
+     * message when the daily cap cut (or zeroed) the award, so the
+     * user never silently gets less than the button promised.
+     */
+    fun awardFeedback(requested: Int, earned: Int): String = when {
+        earned >= requested -> "+$earned SP"
+        earned > 0 -> "+$earned SP (daily cap ${dailyCap()} reached — more tomorrow)"
+        else -> "+0 SP — daily cap ${dailyCap()} reached, more SP tomorrow"
+    }
+
+    fun earn(amount: Int, today: String = LocalDate.now().toString()): Int {
+        val earnedToday = earnedToday(today)
         val room = (CompanionLogic.dailyEarnCap(level()) - earnedToday).coerceAtLeast(0)
         val added = amount.coerceAtMost(room)
         if (added > 0) {

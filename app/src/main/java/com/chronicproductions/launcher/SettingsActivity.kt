@@ -82,12 +82,27 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Award customization SP for a Settings change and return the
+     * feedback text ("+10 SP", or the explicit daily-cap message).
+     */
+    private fun earnCustomization(): String {
+        val requested = Companion.customizationSp(store.level())
+        return store.awardFeedback(requested, store.earn(requested))
+    }
+
     private fun setupShopButton(buttonId: Int, type: Companion.UnlockType, itemId: String) {
         findViewById<Button>(buttonId).setOnClickListener {
             if (store.spend(type, itemId)) {
-                Toast.makeText(this, "Unlocked! -${Companion.costOf(type)} SP", Toast.LENGTH_SHORT).show()
                 // Making a customization change earns SP (+15 from level 45).
-                store.earn(Companion.customizationSp(store.level()))
+                val requested = Companion.customizationSp(store.level())
+                val earned = store.earn(requested)
+                Toast.makeText(
+                    this,
+                    "Unlocked! -${Companion.costOf(type)} SP, " +
+                        store.awardFeedback(requested, earned),
+                    Toast.LENGTH_SHORT
+                ).show()
             } else {
                 Toast.makeText(this, "Not enough SP yet, or already owned", Toast.LENGTH_SHORT).show()
             }
@@ -220,7 +235,9 @@ class SettingsActivity : AppCompatActivity() {
                     store.dailyBackgroundEnabled = false
                     bgSwitch.isChecked = false
                     Toast.makeText(
-                        this, "Background: ${variants[which].name}", Toast.LENGTH_SHORT
+                        this,
+                        "Background: ${variants[which].name} " + earnCustomization(),
+                        Toast.LENGTH_SHORT
                     ).show()
                     refreshShop()
                 }
@@ -240,7 +257,8 @@ class SettingsActivity : AppCompatActivity() {
                 ) { _, which ->
                     store.setLook(looks[which].id)
                     Toast.makeText(
-                        this, "Look: ${looks[which].name}", Toast.LENGTH_SHORT
+                        this, "Look: ${looks[which].name} " + earnCustomization(),
+                        Toast.LENGTH_SHORT
                     ).show()
                     refreshShop()
                 }
@@ -286,8 +304,13 @@ class SettingsActivity : AppCompatActivity() {
             .setView(input)
             .setPositiveButton("Save") { _, _ ->
                 val name = input.text.toString().trim()
-                if (name.isNotEmpty()) {
+                if (name.isNotEmpty() && name != folder.name) {
                     store.saveFolder(folder.copy(name = name))
+                    Toast.makeText(
+                        this@SettingsActivity,
+                        "Folder renamed " + earnCustomization(),
+                        Toast.LENGTH_SHORT
+                    ).show()
                     refreshFolders()
                 }
             }
@@ -302,7 +325,14 @@ class SettingsActivity : AppCompatActivity() {
         AlertDialog.Builder(this)
             .setTitle("${folder.name} color")
             .setItems(labels) { _, which ->
-                store.saveFolder(folder.copy(colorHex = colors[which]))
+                if (colors[which] != folder.colorHex) {
+                    store.saveFolder(folder.copy(colorHex = colors[which]))
+                    Toast.makeText(
+                        this@SettingsActivity,
+                        "Folder color changed " + earnCustomization(),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
                 refreshFolders()
             }
             .setNegativeButton("Cancel", null)
@@ -324,6 +354,11 @@ class SettingsActivity : AppCompatActivity() {
                         .replace(Regex("[^a-z0-9]+"), "-").trim('-') +
                         "-" + System.currentTimeMillis()
                     store.saveFolder(Folders.Folder(id, name, color))
+                    Toast.makeText(
+                        this@SettingsActivity,
+                        "Folder created " + earnCustomization(),
+                        Toast.LENGTH_SHORT
+                    ).show()
                     refreshFolders()
                 }
             }
@@ -379,7 +414,9 @@ class SettingsActivity : AppCompatActivity() {
                     CompanionAvatars.Avatar(styleId, colors[which].first)
                 )
                 Toast.makeText(
-                    this, "${stage.name} avatar updated", Toast.LENGTH_SHORT
+                    this,
+                    "${stage.name} avatar updated " + earnCustomization(),
+                    Toast.LENGTH_SHORT
                 ).show()
                 refreshAvatars()
             }
@@ -436,7 +473,8 @@ class SettingsActivity : AppCompatActivity() {
         val stage = store.stage()
         val level = store.level()
         findViewById<TextView>(R.id.shopBalance).text =
-            "Balance: ${store.balanceSp} SP · Level $level / ${Companion.MAX_LEVEL} ${stage.name}"
+            "Balance: ${store.balanceSp} SP · Level $level / ${Companion.MAX_LEVEL} ${stage.name} · " +
+                "${store.earnedToday()}/${store.dailyCap()} SP today"
 
         val look = store.currentLook()
         findViewById<TextView>(R.id.currentSetup).text =
