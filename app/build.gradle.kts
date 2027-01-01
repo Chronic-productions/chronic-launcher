@@ -7,8 +7,8 @@ plugins {
 // (the GitHub push path is text-only) and decoded into res/ here,
 // before AGP reads resources. Generated PNGs are gitignored.
 run {
-    val assets = layout.projectDirectory.file("icon-assets.b64.txt").asFile
-    val resDir = layout.projectDirectory.dir("src/main/res").asFile
+    val assets = layout.projectDirectory.file("icon-assets.b64.txt").get().asFile
+    val resDir = layout.projectDirectory.dir("src/main/res").get().asFile
     assets.readLines().filter { it.isNotBlank() }.forEach { line ->
         val target = resDir.resolve(line.substringBefore(':'))
         target.parentFile.mkdirs()
