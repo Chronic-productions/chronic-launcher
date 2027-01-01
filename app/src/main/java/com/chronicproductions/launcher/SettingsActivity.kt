@@ -42,6 +42,7 @@ class SettingsActivity : AppCompatActivity() {
         refreshAvatars()
         setupSuggestionControls()
         setupSupportButton()
+        setupUpdateButton()
 
         findViewById<Button>(R.id.backButton).setOnClickListener { finish() }
         setupShopButton(R.id.buyFontButton, Companion.UnlockType.FONT_PACK, "font-pack")
@@ -89,6 +90,34 @@ class SettingsActivity : AppCompatActivity() {
     private fun earnCustomization(): String {
         val requested = Companion.customizationSp(store.level())
         return store.awardFeedback(requested, store.earn(requested))
+    }
+
+    /** Manual update check (launch check is throttled to once a day). */
+    private fun setupUpdateButton() {
+        val status = findViewById<TextView>(R.id.updateStatus)
+        status.text = "Version ${UpdateChecker.currentVersion(this)}"
+        findViewById<Button>(R.id.checkUpdatesButton).setOnClickListener {
+            status.text = "Checking for updates…"
+            UpdateChecker.check(this, force = true) { update ->
+                if (update == null) {
+                    status.text = "Version ${UpdateChecker.currentVersion(this)} — up to date"
+                } else {
+                    status.text = "Update available: ${update.tag}"
+                    AlertDialog.Builder(this)
+                        .setTitle("Update available")
+                        .setMessage(
+                            "Chronic Launcher ${update.tag} is out. Download " +
+                                "and install it over this version — your " +
+                                "level and folders stay."
+                        )
+                        .setPositiveButton("Download") { _, _ ->
+                            UpdateChecker.openDownload(this, update)
+                        }
+                        .setNegativeButton("Later", null)
+                        .show()
+                }
+            }
+        }
     }
 
     private fun setupShopButton(buttonId: Int, type: Companion.UnlockType, itemId: String) {

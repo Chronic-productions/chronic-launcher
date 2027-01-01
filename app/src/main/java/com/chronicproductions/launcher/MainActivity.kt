@@ -104,6 +104,28 @@ class MainActivity : AppCompatActivity() {
         setupAppGrid()
         setupDock()
         refreshCompanionPanel()
+        checkForUpdate()
+    }
+
+    /** Once-a-day update check; prompts only when a newer release exists. */
+    private fun checkForUpdate() {
+        UpdateChecker.check(this, force = false) { update ->
+            if (update != null && !isFinishing) {
+                AlertDialog.Builder(this)
+                    .setTitle("Update available")
+                    .setMessage(
+                        "Chronic Launcher ${update.tag} is out " +
+                            "(you have ${UpdateChecker.currentVersion(this)}). " +
+                            "Download and install it over this version — " +
+                            "your level and folders stay."
+                    )
+                    .setPositiveButton("Download") { _, _ ->
+                        UpdateChecker.openDownload(this, update)
+                    }
+                    .setNegativeButton("Later", null)
+                    .show()
+            }
+        }
     }
 
     override fun onResume() {
