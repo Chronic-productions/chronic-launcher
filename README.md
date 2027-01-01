@@ -67,10 +67,11 @@ little subtle suggestions through the week. Everything is local
 
 - **One suggestion per day at most**, a different kind each day: Monday
   is your morning app offered a dock spot, Wednesday is a layout idea,
-  Friday is a combo (font + icons + layout) once you reach Flare, Sunday
-  is a quiet recap of your week. Suggestions match the companion's
-  evolution stage — short one-liners at Spark, specific at Glow, combos
-  at Flare, sets at Nova, proactive at Zenith.
+  Friday is a combo (font + icons + layout) once combos unlock at
+  level 10, Sunday is a quiet recap of your week. Suggestions match
+  the companion's level — short one-liners at Spark, specific once it
+  remembers a preference (level 5), sets from level 15, proactive
+  from Glow (level 20) up.
 - **Suggestions only — you confirm.** Nothing is applied without a tap
   (look rotation is the one automatic exception). Applying a suggestion
   earns **+15 SP**, same as applying a hint. Dismissing one costs
@@ -81,16 +82,35 @@ little subtle suggestions through the week. Everything is local
 
 ## The companion
 
+The companion levels from **1 to 99**. Each level costs a little more
+lifetime SP than the last (level 2 is 30 SP, and every level after
+that costs 1 SP more), so level 99 takes 7,693 lifetime SP in total —
+a long-term goal. A named **evolution** lands every 20 levels, with
+the final form at 99:
+
 | Level | Lifetime SP | Stage | What changes |
 | --- | --- | --- | --- |
 | 1 | 0 | Spark | A small monochrome dot. Short one-line hints. |
-| 5 | 250 | Glow | Simple shape with the accent color. Hints get specific. |
-| 10 | 600 | Flare | Fuller shape, subtle animation. Themes, layouts, combo hints. |
-| 15 | 1,200 | Nova | Distinct silhouette, more expressive. Suggestion sets. |
-| 20 | 2,000 | Zenith | Final form, full personality. Proactive suggestions. |
+| 20 | 741 | Glow | Simple shape with the accent color. Hints get specific, previews unlock. +100 SP evolution bonus. |
+| 40 | 1,911 | Flare | Fuller shape, subtle animation. Themes, layouts, suggestion sets. +150 SP bonus. |
+| 60 | 3,481 | Nova | Distinct silhouette, more expressive. Two hints a day. +200 SP bonus. |
+| 80 | 5,451 | Quasar | Bright core with an orbit ring. Weekly suggestion plan. +300 SP bonus. |
+| 99 | 7,693 | Zenith | Final form, full personality. Proactive suggestions, three hints a day. +500 SP bonus. |
 
 Evolution changes **both** how the companion looks **and** what it can do and
-how it talks (terse → helpful → playful → confident).
+how it talks (terse → helpful → playful → confident → wise).
+
+Between evolutions, **level perks** unlock on their own: Memory at
+level 5 (dock suggestions), Combos at 10 (combo hints, themes,
+layouts), Sets at 15, then bigger earnings — the daily SP cap rises
+50 → 65 (level 25) → 80 (50) → 100 (75) → 125 (99), the streak
+bonus grows at 35 and 70, customization earns +15 SP from 45,
+check-in earns +10 from 65, and applying a hint earns +20 from 85.
+
+The unlock shop also sells **companion upgrades** — cosmetic
+unlocks that open at set levels (Accent Trail at 10, Glow Aura at
+20, Orbit Ring at 30, Flare Halo at 40, Twin Orbit at 55, Nova Core
+at 70, Quasar Beam at 85, and the Zenith Crown at 99).
 
 ### Earning skill points
 
@@ -101,9 +121,10 @@ how it talks (terse → helpful → playful → confident).
 | Apply a suggestion the companion made | +15 |
 | Make a customization change | +10 each |
 | 7-day streak of opening the launcher | +25 bonus |
-| Level up | +50 bonus |
+| Evolve (levels 20/40/60/80/99) | +100 / +150 / +200 / +300 / +500 bonus |
 
-Daily earning cap: 50 SP (level-up bonuses are not capped).
+Daily earning cap: 50 SP at first, rising with level perks to 125 SP at
+level 99 (evolution bonuses are not capped).
 
 ### Spending skill points
 
@@ -118,7 +139,8 @@ Hints are always free. Spending never lowers your level.
 
 ## Build it (on your laptop)
 
-No APK is built or signed here — building happens on your machine.
+No APK is built or signed here by hand. GitHub builds one for you on
+every push (see the next section), or you can build it on your machine.
 
 1. Open this repo in **Android Studio** (it will download Gradle 8.7 and the
    Android Gradle Plugin the first time).
@@ -129,6 +151,24 @@ No APK is built or signed here — building happens on your machine.
    or install the debug APK from `app/build/outputs/apk/debug/`.
 
 Minimum supported Android: 8.0 (API 26). Target: Android 14 (API 34).
+
+## Get the APK without Android Studio
+
+Every push to `main` builds the debug APK in the cloud (GitHub Actions),
+so no Android Studio is needed — handy on a Snapdragon/ARM laptop, where
+Android Studio isn't officially supported.
+
+1. Open the repo on GitHub → **Actions** tab → the latest
+   **Build debug APK** run (green check = good).
+2. Scroll to **Artifacts** and download
+   **chronic-launcher-debug-apk** (a zip — unzip it to get
+   `app-debug.apk`).
+3. On your phone, open the downloaded APK. Android will ask to allow
+   installing from your browser/files app — allow it for this install.
+4. Once installed, press Home → pick **Chronic Launcher** → **Always**.
+
+The APK is a debug build, not signed for the Play Store — it's only for
+installing on your own phone.
 
 ## Use it as your launcher
 

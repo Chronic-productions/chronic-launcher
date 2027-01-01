@@ -8,6 +8,7 @@
     <string name="app_icon_desc">App icon</string>
     <string name="current_setup_heading">Current setup</string>
     <string name="unlock_shop_heading">Unlock shop</string>
+    <string name="upgrades_heading">Companion upgrades</string>
     <string name="hints_heading">Customization hints</string>
     <string name="buy_font">Font pack — 50 SP</string>
     <string name="buy_icon">Icon pack — 50 SP</string>

@@ -44,21 +44,14 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
         store = CompanionStore(this)
 
-        // Daily check-in (+5 SP, streak bonus at 7 days) and level-up bonus.
-        val stageBefore = Companion.stageFor(store.lifetimeSp)
+        // Daily check-in (+5 SP, streak bonus at 7 days), then any
+        // level-up or evolution it earned.
+        val lifetimeBefore = store.lifetimeSp
         val checkIn = store.dailyCheckIn()
         if (checkIn > 0) {
             Toast.makeText(this, "Daily check-in +$checkIn SP", Toast.LENGTH_SHORT).show()
         }
-        val stageAfter = Companion.stageFor(store.lifetimeSp)
-        if (stageAfter.level > stageBefore.level) {
-            store.awardLevelUpBonus(stageAfter.level)
-            Toast.makeText(
-                this,
-                "Level up! Your companion evolved into ${stageAfter.name} (+${Companion.SP_LEVEL_UP_BONUS} SP)",
-                Toast.LENGTH_LONG
-            ).show()
-        }
+        announceProgress(lifetimeBefore)
 
         // Automatic look rotation: the companion changes the icons and
         // background theme on its own when a new look is due. Free, no SP.
@@ -143,14 +136,45 @@ class MainActivity : AppCompatActivity() {
         if (intent != null) startActivity(intent)
     }
 
+    /**
+     * After earning SP: announce a level-up, and pay the one-time
+     * bonus + announce it when an evolution stage is reached
+     * (Glow at 20, Flare 40, Nova 60, Quasar 80, Zenith 99).
+     */
+    private fun announceProgress(lifetimeBefore: Int) {
+        val levelBefore = Companion.levelFor(lifetimeBefore)
+        val stageBefore = Companion.stageFor(lifetimeBefore)
+        val stageAfter = store.stage()
+        if (stageAfter.level > stageBefore.level) {
+            val bonus = store.awardEvolutionBonus(stageAfter.level)
+            val bonusText = if (bonus > 0) " (+$bonus SP bonus)" else ""
+            Toast.makeText(
+                this,
+                "Your companion evolved into ${stageAfter.name}!$bonusText",
+                Toast.LENGTH_LONG
+            ).show()
+        } else if (store.level() > levelBefore) {
+            val perk = Companion.PERKS.firstOrNull { it.level == store.level() }
+            val perkText = if (perk != null) " Perk unlocked: ${perk.name}." else ""
+            Toast.makeText(
+                this,
+                "Level up! Level ${store.level()} ${stageAfter.name}.$perkText",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
     /** Companion panel: skill points, level, evolution stage, progress, today's hint. */
     private fun refreshCompanionPanel() {
-        val stage = Companion.stageFor(store.lifetimeSp)
-        val next = Companion.nextStage(store.lifetimeSp)
+        val stage = store.stage()
+        val level = store.level()
+        val nextStage = Companion.nextStage(store.lifetimeSp)
 
         findViewById<TextView>(R.id.stageName).text =
-            "${stage.name} · Level ${stage.level}"
-        findViewById<TextView>(R.id.stageLook).text = stage.look
+            "${stage.name} · Level $level / ${Companion.MAX_LEVEL}"
+        val cosmetic = Companion.highestOwnedUpgrade(store.unlockedItems())
+        findViewById<TextView>(R.id.stageLook).text =
+            if (cosmetic != null) "${stage.look} · ${cosmetic.name}" else stage.look
         findViewById<TextView>(R.id.stagePersonality).text =
             "Personality: ${stage.personality}"
 
@@ -160,32 +184,48 @@ class MainActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.spBalance).text =
             "${store.balanceSp} SP · ${store.lifetimeSp} lifetime"
 
+        // Progress bar fills toward the next level; the line under
+        // it also counts down to the next evolution.
         val progress = findViewById<ProgressBar>(R.id.stageProgress)
         val progressText = findViewById<TextView>(R.id.stageProgressText)
-        if (next != null) {
-            val into = store.lifetimeSp - stage.minLifetimeSp
-            val span = next.minLifetimeSp - stage.minLifetimeSp
-            progress.max = span
+        val toNextLevel = Companion.spRemainingToNextLevel(store.lifetimeSp)
+        if (toNextLevel != null) {
+            val into = store.lifetimeSp - Companion.spForLevel(level)
+            progress.max = Companion.spToNextLevel(level) ?: 1
             progress.progress = into
-            progressText.text = "${Companion.spToNextStage(store.lifetimeSp)} SP to ${next.name}"
+            progressText.text = if (nextStage != null) {
+                "$toNextLevel SP to Level ${level + 1} · " +
+                    "${Companion.spToNextStage(store.lifetimeSp)} SP to ${nextStage.name} " +
+                    "(Level ${nextStage.level})"
+            } else {
+                "$toNextLevel SP to Level ${level + 1}"
+            }
         } else {
             progress.max = 1
             progress.progress = 1
-            progressText.text = "Max evolution reached"
+            progressText.text = "Level ${Companion.MAX_LEVEL} — Zenith, final form reached"
         }
 
-        // The companion's look changes with evolution: monochrome dot at Spark,
-        // accent color from Glow on, slightly larger as it evolves.
+        // The companion's look changes with evolution: monochrome dot
+        // at Spark, then a new accent color and a slightly larger
+        // shape at each evolution, gold at Zenith.
         val icon = findViewById<ImageView>(R.id.companionIcon)
-        val tint = if (stage.level >= 5) {
-            Color.parseColor("#7C6CFF")
-        } else {
-            Color.parseColor("#9A9A9A")
+        val stageIndex = Companion.STAGES.indexOf(stage)
+        val tintHex = when (stage.name) {
+            "Glow" -> "#7C6CFF"
+            "Flare" -> "#FF8A5C"
+            "Nova" -> "#E06A7A"
+            "Quasar" -> "#6CC4FF"
+            "Zenith" -> "#FFD166"
+            else -> "#9A9A9A" // Spark
         }
-        icon.setColorFilter(tint)
-        val scale = 1.0f + (stage.level - 1) * 0.02f
+        icon.setColorFilter(Color.parseColor(tintHex))
+        val scale = 1.0f + stageIndex * 0.08f
         icon.scaleX = scale
         icon.scaleY = scale
+
+        // Applying a hint earns more SP at higher levels (Sharp hints perk).
+        applyHintButton.text = "Apply hint (+${Companion.applyHintSp(level)} SP)"
 
         showHint()
     }
@@ -226,9 +266,10 @@ class MainActivity : AppCompatActivity() {
      * different each day. Max one hint per day — never nagging.
      */
     private fun showHint() {
-        val stage = Companion.stageFor(store.lifetimeSp)
+        val level = store.level()
         if (!store.canShowHint()) {
-            hintText.text = "No hint today — your companion already shared one."
+            hintText.text = "No more hints today — your companion already shared " +
+                "${store.hintsShownToday()}."
             applyHintButton.visibility = View.GONE
             dismissHintButton.visibility = View.GONE
             currentHint = null
@@ -251,13 +292,16 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val hints = Companion.hintsFor(stage.level, store.currentFont, store.currentIcon)
+        val hints = Companion.hintsFor(level, store.currentFont, store.currentIcon)
             .filter { "hint-daily-${it.id}" != store.lastSuggestionId() }
         currentSuggestion = null
         currentHint = if (hints.isEmpty()) {
             null
         } else {
-            hints[Math.floorMod(LocalDate.now().dayOfYear, hints.size)]
+            // Offset by hints already shared today, so Nova/Zenith's
+            // extra hints are different ones, not repeats.
+            val index = LocalDate.now().dayOfYear + store.hintsShownToday()
+            hints[Math.floorMod(index, hints.size)]
         }
         if (currentHint == null) {
             hintText.text = "Your companion has no new hint right now."
@@ -270,10 +314,11 @@ class MainActivity : AppCompatActivity() {
         dismissHintButton.visibility = View.VISIBLE
     }
 
-    /** Apply the shown suggestion: +15 SP, and the change it suggested. */
+    /** Apply the shown suggestion: earn SP, and make the change it suggested. */
     private fun applyCurrentSuggestion() {
         val suggestion = currentSuggestion ?: return
-        store.earn(Companion.SP_APPLY_HINT)
+        val lifetimeBefore = store.lifetimeSp
+        val earned = store.earn(Companion.applyHintSp(store.level()))
         when (val action = suggestion.action) {
             is Suggestions.Action.DockApp -> store.pinToDock(action.packageName)
             is Suggestions.Action.ApplyFont -> store.currentFont = action.fontName
@@ -289,14 +334,16 @@ class MainActivity : AppCompatActivity() {
         store.recordSuggestionApplied(suggestion.id)
         store.markSuggestionShown(suggestion.id)
         store.markHintShown()
-        Toast.makeText(this, "Suggestion applied +${Companion.SP_APPLY_HINT} SP", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Suggestion applied +$earned SP", Toast.LENGTH_SHORT).show()
+        announceProgress(lifetimeBefore)
         refreshCompanionPanel()
     }
 
     private fun applyCurrentHint() {
         val hint = currentHint ?: return
-        // Applying a hint earns +15 SP and records the suggested item as in use.
-        store.earn(Companion.SP_APPLY_HINT)
+        // Applying a hint earns SP and records the suggested item as in use.
+        val lifetimeBefore = store.lifetimeSp
+        val earned = store.earn(Companion.applyHintSp(store.level()))
         when (hint.kind) {
             "font" -> store.currentFont = hint.about
             "icon" -> store.currentIcon = hint.about
@@ -306,7 +353,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
         store.markHintShown()
-        Toast.makeText(this, "Hint applied +${Companion.SP_APPLY_HINT} SP", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Hint applied +$earned SP", Toast.LENGTH_SHORT).show()
+        announceProgress(lifetimeBefore)
         refreshCompanionPanel()
     }
 }

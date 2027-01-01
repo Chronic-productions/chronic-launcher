@@ -59,9 +59,17 @@ class CompanionStore(context: Context) {
         prefs.edit().putStringSet(KEY_UNLOCKED_ITEMS, updated).apply()
     }
 
+    /** Current level, 1..99, derived from lifetime SP. */
+    fun level(): Int = Companion.levelFor(lifetimeSp)
+
+    /** Current evolution stage (Spark, Glow, Flare, Nova, Quasar, Zenith). */
+    fun stage(): Companion.EvolutionStage = Companion.stageFor(lifetimeSp)
+
     /**
-     * Earn SP, respecting the 50 SP daily cap. Returns the SP actually added.
-     * Level-up bonuses bypass the cap (see [awardLevelUpBonus]).
+     * Earn SP, respecting the daily cap for the current level
+     * (50 SP at first, rising with level perks — see
+     * [Companion.dailyEarnCap]). Returns the SP actually added.
+     * Evolution bonuses bypass the cap (see [awardEvolutionBonus]).
      */
     fun earn(amount: Int, today: String = LocalDate.now().toString()): Int {
         val earnedToday = if (prefs.getString(KEY_EARN_DATE, "") == today) {
@@ -69,7 +77,7 @@ class CompanionStore(context: Context) {
         } else {
             0
         }
-        val room = (Companion.DAILY_EARN_CAP - earnedToday).coerceAtLeast(0)
+        val room = (Companion.dailyEarnCap(level()) - earnedToday).coerceAtLeast(0)
         val added = amount.coerceAtMost(room)
         if (added > 0) {
             lifetimeSp += added
@@ -83,16 +91,19 @@ class CompanionStore(context: Context) {
     }
 
     /**
-     * Level-up bonus (+50 SP). Bypasses the daily cap.
-     * Awarded once per evolution stage reached.
+     * Evolution bonus. Bypasses the daily cap and is awarded once
+     * per evolution stage reached (Glow +100, Flare +150, Nova +200,
+     * Quasar +300, Zenith +500). Returns the SP awarded, or 0 if
+     * this stage's bonus was already paid.
      */
-    fun awardLevelUpBonus(stageLevel: Int): Boolean {
+    fun awardEvolutionBonus(stageLevel: Int): Int {
         val lastAwarded = prefs.getInt(KEY_LAST_BONUS_STAGE, 0)
-        if (stageLevel <= lastAwarded) return false
-        lifetimeSp += Companion.SP_LEVEL_UP_BONUS
-        balanceSp += Companion.SP_LEVEL_UP_BONUS
+        if (stageLevel <= lastAwarded) return 0
+        val bonus = Companion.evolutionBonus(stageLevel)
+        lifetimeSp += bonus
+        balanceSp += bonus
         prefs.edit().putInt(KEY_LAST_BONUS_STAGE, stageLevel).apply()
-        return true
+        return bonus
     }
 
     /** Spend SP on an unlock. Spending never lowers your level. */
@@ -105,8 +116,22 @@ class CompanionStore(context: Context) {
     }
 
     /**
-     * Daily check-in: +5 SP the first time the launcher opens each day.
-     * Updates the streak; a 7-day streak pays a +25 SP bonus.
+     * Buy a level-gated companion upgrade from the unlock shop.
+     * Fails if the level is not reached yet, it is already owned,
+     * or the balance is short. Spending never lowers your level.
+     */
+    fun spendUpgrade(upgrade: Companion.CompanionUpgrade): Boolean {
+        if (level() < upgrade.requiredLevel) return false
+        if (isUnlocked(upgrade.id) || balanceSp < upgrade.costSp) return false
+        balanceSp -= upgrade.costSp
+        unlock(upgrade.id)
+        return true
+    }
+
+    /**
+     * Daily check-in: +5 SP the first time the launcher opens each
+     * day (+10 from level 65). Updates the streak; a 7-day streak
+     * pays a bonus (+25, rising with level perks).
      * Returns SP earned (0 if already checked in today).
      */
     fun dailyCheckIn(today: LocalDate = LocalDate.now()): Int {
@@ -119,19 +144,36 @@ class CompanionStore(context: Context) {
             else -> 1
         }
         prefs.edit().putString(KEY_LAST_CHECKIN, todayStr).apply()
-        var earned = earn(Companion.SP_DAILY_CHECKIN, todayStr)
+        val level = level()
+        var earned = earn(Companion.checkInSp(level), todayStr)
         if (streakDays % Companion.STREAK_BONUS_DAYS == 0) {
-            earned += earn(Companion.SP_STREAK_BONUS, todayStr)
+            earned += earn(Companion.streakBonusSp(level), todayStr)
         }
         return earned
     }
 
-    /** Max one hint per day (levels 1-9 per the pack; Zenith proactive max one per day too). */
+    /**
+     * Hints shared today. The companion never nags: 1 hint a day,
+     * rising to 2 from Nova (level 60) and 3 at Zenith (99).
+     * Counts the old one-hint-a-day record as 1, so upgrading the
+     * app never re-shows a hint already shared today.
+     */
+    fun hintsShownToday(today: String = LocalDate.now().toString()): Int {
+        if (prefs.getString(KEY_HINT_COUNT_DATE, null) == today) {
+            return prefs.getInt(KEY_HINT_COUNT, 0)
+        }
+        return if (prefs.getString(KEY_LAST_HINT_DATE, null) == today) 1 else 0
+    }
+
     fun canShowHint(today: String = LocalDate.now().toString()): Boolean =
-        prefs.getString(KEY_LAST_HINT_DATE, null) != today
+        hintsShownToday(today) < Companion.maxHintsPerDay(level())
 
     fun markHintShown(today: String = LocalDate.now().toString()) {
-        prefs.edit().putString(KEY_LAST_HINT_DATE, today).apply()
+        prefs.edit()
+            .putString(KEY_LAST_HINT_DATE, today)
+            .putString(KEY_HINT_COUNT_DATE, today)
+            .putInt(KEY_HINT_COUNT, hintsShownToday(today) + 1)
+            .apply()
     }
 
     // --- Automatic look rotation (the companion changes icons + background on its own) ---
@@ -352,6 +394,8 @@ class CompanionStore(context: Context) {
         private const val KEY_EARNED_TODAY = "earned_today"
         private const val KEY_LAST_CHECKIN = "last_checkin"
         private const val KEY_LAST_HINT_DATE = "last_hint_date"
+        private const val KEY_HINT_COUNT_DATE = "hint_count_date"
+        private const val KEY_HINT_COUNT = "hint_count"
         private const val KEY_LAST_BONUS_STAGE = "last_bonus_stage"
         private const val KEY_ROTATION_ENABLED = "rotation_enabled"
         private const val KEY_ROTATION_INTERVAL_DAYS = "rotation_interval_days"

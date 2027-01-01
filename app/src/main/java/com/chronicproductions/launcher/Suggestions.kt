@@ -18,15 +18,19 @@ import java.time.LocalDate
  * - Suggestions are suggestions only: the user confirms before one is
  *   applied. The look rotation is the one automatic exception, and this
  *   system does not change that.
- * - Applying a suggestion earns +15 SP, same as applying a hint
+ * - Applying a suggestion earns SP, same as applying a hint
  *   (see docs/companion-starter-pack.md).
  *
- * Stage-matched style (from the starter pack):
+ * Stage-matched style: levels run 1..99 with a named evolution
+ * every 20 levels (Spark 1, Glow 20, Flare 40, Nova 60, Quasar 80,
+ * Zenith 99). Abilities unlock as level perks between evolutions:
  * - Spark (1): short one-line hints, fonts and icons.
- * - Glow (5): specific, remembers one preference (e.g. your morning app).
- * - Flare (10): full themes and layouts, explains why; combo hints.
- * - Nova (15): suggestion sets (font + icons + layout together).
- * - Zenith (20): proactive, previews full combinations.
+ * - Level 5 (Memory perk): specific, remembers one preference
+ *   (e.g. your morning app), so dock suggestions unlock.
+ * - Level 10 (Combos perk): full themes and layouts, explains why;
+ *   combo hints.
+ * - Level 15 (Sets perk): suggestion sets (font + icons + layout).
+ * - Glow (20) and up: proactive, previews full combinations.
  */
 object Suggestions {
 
@@ -83,7 +87,7 @@ object Suggestions {
         today: LocalDate = LocalDate.now()
     ): Suggestion? {
         if (!store.canShowSuggestion(today)) return null
-        val level = Companion.stageFor(store.lifetimeSp).level
+        val level = store.level()
         val applied = store.appliedSuggestionIds()
         val lastId = store.lastSuggestionId()
 
@@ -139,7 +143,7 @@ object Suggestions {
         tag: String,
         useTopApp: Boolean = false
     ): Suggestion? {
-        // Glow+: the companion remembers a preference.
+        // Level 5+ (Memory perk): the companion remembers a preference.
         if (level < 5) return null
         val pick = if (useTopApp) {
             store.topApps(1).firstOrNull()
@@ -180,7 +184,7 @@ object Suggestions {
     private fun iconSuggestion(store: CompanionStore, level: Int, tag: String): Suggestion? =
         staticHintAsSuggestion(store, level, "icon", tag)
 
-    /** A layout idea when a lot of apps are juggled. Flare+ only. */
+    /** A layout idea when a lot of apps are juggled. Level 10+ (Combos perk). */
     private fun layoutSuggestion(
         store: CompanionStore,
         level: Int,
@@ -217,7 +221,7 @@ object Suggestions {
         )
     }
 
-    /** A full set: font + icons + layout together. Flare+; sets at Nova+. */
+    /** A full set: font + icons + layout together. Level 10+; sets from level 15. */
     private fun comboSuggestion(store: CompanionStore, level: Int, tag: String): Suggestion? {
         if (level < 10) return null
         if (store.currentFont == "Condensed" && store.currentIcon == "Outline Icons") return null

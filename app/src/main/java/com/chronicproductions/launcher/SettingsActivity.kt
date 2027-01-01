@@ -41,12 +41,75 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<Button>(buttonId).setOnClickListener {
             if (store.spend(type, itemId)) {
                 Toast.makeText(this, "Unlocked! -${Companion.costOf(type)} SP", Toast.LENGTH_SHORT).show()
-                // Making a customization change earns +10 SP.
-                store.earn(Companion.SP_CUSTOMIZATION)
+                // Making a customization change earns SP (+15 from level 45).
+                store.earn(Companion.customizationSp(store.level()))
             } else {
                 Toast.makeText(this, "Not enough SP yet, or already owned", Toast.LENGTH_SHORT).show()
             }
             refreshShop()
+        }
+    }
+
+    /**
+     * Companion upgrades: cosmetic unlocks that open at set levels
+     * on the way to 99 and are bought with balance SP, in the same
+     * style as the font/icon/layout/theme packs above. Locked ones
+     * show the level they need; owned ones say so.
+     */
+    private fun refreshUpgrades() {
+        val level = store.level()
+        val nextStage = Companion.nextStage(store.lifetimeSp)
+        val nextPerk = Companion.nextPerk(level)
+        findViewById<TextView>(R.id.upgradesStatus).text = when {
+            level >= Companion.MAX_LEVEL ->
+                "Level ${Companion.MAX_LEVEL} Zenith — every upgrade is open."
+            nextStage != null && nextPerk != null ->
+                "Next evolution: ${nextStage.name} at Level ${nextStage.level} " +
+                    "(${Companion.spToNextStage(store.lifetimeSp)} SP to go). " +
+                    "Next perk: ${nextPerk.name} at Level ${nextPerk.level} — ${nextPerk.description}"
+            nextStage != null ->
+                "Next evolution: ${nextStage.name} at Level ${nextStage.level} " +
+                    "(${Companion.spToNextStage(store.lifetimeSp)} SP to go)."
+            else -> ""
+        }
+
+        val container = findViewById<LinearLayout>(R.id.upgradesContainer)
+        container.removeAllViews()
+        for (upgrade in Companion.UPGRADES) {
+            val owned = store.isUnlocked(upgrade.id)
+            val label = TextView(this).apply {
+                text = "${upgrade.name} — ${upgrade.description}"
+                setTextColor(getColor(R.color.text_secondary))
+                textSize = 14f
+                setPadding(0, 12, 0, 0)
+            }
+            container.addView(label)
+            val button = Button(this).apply {
+                text = when {
+                    owned -> "${upgrade.name} — owned"
+                    level < upgrade.requiredLevel ->
+                        "${upgrade.name} — unlocks at Level ${upgrade.requiredLevel}"
+                    else -> "Buy ${upgrade.name} — ${upgrade.costSp} SP"
+                }
+                isEnabled = !owned && level >= upgrade.requiredLevel
+                setOnClickListener {
+                    if (store.spendUpgrade(upgrade)) {
+                        Toast.makeText(
+                            this@SettingsActivity,
+                            "Unlocked ${upgrade.name}! -${upgrade.costSp} SP",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } else {
+                        Toast.makeText(
+                            this@SettingsActivity,
+                            "Not enough SP yet, or already owned",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    refreshShop()
+                }
+            }
+            container.addView(button)
         }
     }
 
@@ -137,9 +200,10 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun refreshShop() {
-        val stage = Companion.stageFor(store.lifetimeSp)
+        val stage = store.stage()
+        val level = store.level()
         findViewById<TextView>(R.id.shopBalance).text =
-            "Balance: ${store.balanceSp} SP · Level ${stage.level} ${stage.name}"
+            "Balance: ${store.balanceSp} SP · Level $level / ${Companion.MAX_LEVEL} ${stage.name}"
 
         val look = store.currentLook()
         findViewById<TextView>(R.id.currentSetup).text =
@@ -168,11 +232,13 @@ class SettingsActivity : AppCompatActivity() {
                     suggestionTimingText()
             }
 
-        // Hints list for this level. Reading them is free; use Apply on the
-        // home screen to earn +15 SP for applying one.
+        refreshUpgrades()
+
+        // Hints list for this level. Reading them is free; use Apply
+        // on the home screen to earn SP for applying one.
         val hintsContainer = findViewById<LinearLayout>(R.id.hintsContainer)
         hintsContainer.removeAllViews()
-        for (hint in Companion.hintsFor(stage.level, store.currentFont, store.currentIcon)) {
+        for (hint in Companion.hintsFor(level, store.currentFont, store.currentIcon)) {
             val view = TextView(this).apply {
                 text = "• ${hint.text}"
                 setTextColor(getColor(R.color.text_secondary))

@@ -25,9 +25,9 @@ Two numbers matter, and they are tracked separately:
 | Apply a suggestion the companion made | +15 |
 | Make a customization change (font, icon pack, theme, layout) | +10 each |
 | 7-day streak of opening the launcher | +25 bonus |
-| Level up | +50 bonus |
+| Evolve (levels 20/40/60/80/99) | +100 / +150 / +200 / +300 / +500 bonus |
 
-- Daily earning cap: 50 SP. This keeps progress steady and stops grinding.
+- Daily earning cap: 50 SP at first, rising with level perks to 125 SP at level 99. This keeps progress steady and stops grinding.
 - A first unlock is reachable in about 2 days of normal use.
 
 ### Spending SP
@@ -44,25 +44,52 @@ Two numbers matter, and they are tracked separately:
 
 ## Levels and evolution
 
-Evolution changes **both** how the companion looks **and** what it can do and how it talks. Each milestone is automatic the moment the lifetime SP threshold is reached.
+The companion levels from **1 to 99** (added Dec 21, 2026 at JP's
+request). Each level costs a little more lifetime SP than the last:
+level 2 costs 30 SP, and every level after that costs 1 SP more
+than the one before. Level 99 needs **7,693 lifetime SP** in total,
+so it is a long-term goal. Early levels come fast; the last levels
+take about a week of normal use each.
 
-| Level | Lifetime SP | Look | What changes |
-| --- | --- | --- | --- |
-| 1 — Spark | 0 | A small monochrome dot | Short one-line hints. Suggests fonts and icons. |
-| 5 — Glow | 250 | Simple shape with the accent color | Hints get specific ("try this font with these icons"). Remembers one preference. |
-| 10 — Flare | 600 | Fuller shape, subtle animation | Suggests full themes and layouts, and explains why ("this font reads better at small sizes"). |
-| 15 — Nova | 1,200 | Distinct silhouette, more expressive | Chains suggestions into sets (font + icons + layout together). Tone gets playful. Recalls past choices. |
-| 20 — Zenith | 2,000 | Final form, full personality | Proactive suggestions, max one per day. Can preview full combinations before you apply them. |
+A named **evolution** lands every 20 levels, with the final form
+at 99. Evolution changes **both** how the companion looks **and**
+what it can do and how it talks. Each evolution is automatic the
+moment its level is reached, and pays a one-time SP bonus
+(bypassing the daily cap).
 
-- Personality grows with level: terse → helpful → playful → confident.
-- Hint length grows with level too: one line at Spark, up to two short sentences at Nova and above.
-- Rough pace at the 50 SP daily cap: level 5 in about 5 days, level 10 in about 12 days, level 15 in about 24 days, level 20 in about 40 days.
+| Level | Lifetime SP | Stage | Look | What changes |
+| --- | --- | --- | --- | --- |
+| 1 | 0 | Spark | A small monochrome dot | Short one-line hints. Suggests fonts and icons. |
+| 20 | 741 | Glow | Simple shape with the accent color | Hints get specific. Remembers preferences, previews changes. +100 SP bonus. |
+| 40 | 1,911 | Flare | Fuller shape, subtle animation | Full themes and layouts, explains why, suggestion sets. +150 SP bonus. |
+| 60 | 3,481 | Nova | Distinct silhouette, more expressive | Two hints a day. Recalls past choices. +200 SP bonus. |
+| 80 | 5,451 | Quasar | Bright core with an orbit ring | Previews full combinations, weekly suggestion plan. +300 SP bonus. |
+| 99 | 7,693 | Zenith | Final form, full personality | Proactive suggestions, three hints a day, highest daily cap. +500 SP bonus. |
+
+- Personality grows with evolution: terse → helpful → playful →
+  confident → wise.
+- Between evolutions, **level perks** unlock automatically:
+  Memory at level 5 (dock suggestions), Combos at 10 (combo hints,
+  themes, layouts), Sets at 15 (font + icon + layout sets), then
+  bigger earnings — daily cap 50 → 65 at 25, → 80 at 50, → 100 at
+  75, → 125 at 99; streak bonus +35 at 35 and +50 at 70;
+  customization +15 SP from 45; check-in +10 SP from 65; applying a
+  hint +20 SP from 85.
+- The unlock shop sells **companion upgrades**: cosmetic unlocks
+  gated by level and bought with balance SP — Accent Trail (level
+  10, 100 SP), Glow Aura (20, 150), Orbit Ring (30, 200), Flare
+  Halo (40, 250), Twin Orbit (55, 300), Nova Core (70, 400),
+  Quasar Beam (85, 500), Zenith Crown (99, 750).
+- Rough pace: Glow in about 2–3 weeks of normal use, Flare in
+  about 6 weeks, Nova in about 3 months, Quasar in about 5 months,
+  and Zenith in about 7–10 months. Spending SP never slows this
+  down — level runs on lifetime SP.
 
 ## Customization hints
 
 Rules for all hints:
 
-- Max one hint per day at levels 1–9, so it never nags.
+- Max one hint per day until Nova (level 60), then two, and three at Zenith (99), so it never nags.
 - A hint never suggests something you already use.
 - Applying a hint earns +15 SP. Ignoring one costs nothing.
 - Every hint is one or two short sentences.
@@ -81,7 +108,7 @@ Rules for all hints:
 - "Round icons plus a dark wallpaper looks softer. Square icons look sharper."
 - "Your icons and your font are clashing — try this icon pack with your current font."
 
-### Combo hint examples (level 10+)
+### Combo hint examples (level 10+, the Combos perk)
 
 - "Try this as a set: condensed font, outline icons, and a 5-column grid."
 - "Dark wallpaper, gray text, and one accent color would tie this screen together."
@@ -89,15 +116,16 @@ Rules for all hints:
 ## Weekly suggestions
 
 The companion gives little subtle suggestions through the week, based on
-how the launcher is actually used, and matched to its evolution stage.
+how the launcher is actually used, and matched to its level and evolution stage.
 
 - Usage is local only: which apps are opened, when, and which suggestions
   were applied. No account, no cloud. Old habits fade over time, so the
   companion keeps up with how the phone is used now.
 - One suggestion per day at most, a different kind each day of the week:
   your morning app offered a dock spot, a layout idea, a combo, a quiet
-  streak nudge, a weekly recap. Stage-matched: one-liners at Spark,
-  specific at Glow, combos at Flare, sets at Nova, proactive at Zenith.
+  streak nudge, a weekly recap. Level-matched: one-liners at Spark,
+  specific once it remembers a preference (level 5), combos from
+  level 10, sets from level 15, proactive from Glow (level 20) up.
 - Suggestions are suggestions only — you confirm before one is applied.
   (Look rotation is the one thing the companion changes on its own.)
   Applying a suggestion earns +15 SP, same as applying a hint. Dismissing
