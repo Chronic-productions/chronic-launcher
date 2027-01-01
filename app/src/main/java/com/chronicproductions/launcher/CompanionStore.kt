@@ -313,7 +313,7 @@ class CompanionStore(context: Context) {
      * was switched off cannot rotate the look the moment JP
      * returns home (first-ever enable already waited).
      */
-    fun setRotationEnabled(enabled: Boolean) {
+    fun updateRotationEnabled(enabled: Boolean) {
         if (enabled && !rotationEnabled) {
             prefs.edit()
                 .putBoolean(KEY_ROTATION_ENABLED, true)

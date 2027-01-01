@@ -285,7 +285,7 @@ class SettingsActivity : AppCompatActivity() {
         val rotationSwitch = findViewById<Switch>(R.id.rotationSwitch)
         rotationSwitch.isChecked = store.rotationEnabled
         rotationSwitch.setOnCheckedChangeListener { _, checked ->
-            store.setRotationEnabled(checked)
+            store.updateRotationEnabled(checked)
             refreshShop()
         }
 
