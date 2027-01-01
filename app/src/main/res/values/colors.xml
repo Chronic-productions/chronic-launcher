@@ -6,4 +6,6 @@
     <color name="text_primary">#FFFFFF</color>
     <color name="text_secondary">#9A9A9A</color>
     <color name="accent">#7C6CFF</color>
+    <color name="ic_launcher_background">#050208</color>
+    <color name="gold">#D4AF37</color>
 </resources>

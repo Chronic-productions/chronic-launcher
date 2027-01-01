@@ -3,6 +3,8 @@ package com.chronicproductions.launcher
 import android.content.Context
 import android.content.pm.ResolveInfo
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.drawable.GradientDrawable
 import android.view.LayoutInflater
 import android.view.View
@@ -41,12 +43,37 @@ class AppAdapter(
         holder.icon.setImageDrawable(app.loadIcon(pm))
         applyIconStyle(holder.icon, look)
         holder.label.text = app.loadLabel(pm)
+        holder.label.setTextColor(
+            if (look.id == "gold") Color.parseColor("#D4AF37") else Color.WHITE
+        )
         holder.itemView.setOnClickListener { onAppClicked(app) }
     }
 
     override fun getItemCount(): Int = apps.size
 
     private fun applyIconStyle(icon: ImageView, look: ThemeRotation.LookTheme) {
+        if (look.id == "gold") {
+            // Gold-on-black duotone: keep the icon's shading (so apps stay
+            // recognizable) but map it onto a black-to-gold ramp.
+            val lum = floatArrayOf(0.299f, 0.587f, 0.114f)
+            val gold = floatArrayOf(0.831f, 0.686f, 0.216f) // #D4AF37
+            val matrix = ColorMatrix(
+                floatArrayOf(
+                    lum[0] * gold[0], lum[1] * gold[0], lum[2] * gold[0], 0f, 0f,
+                    lum[0] * gold[1], lum[1] * gold[1], lum[2] * gold[1], 0f, 0f,
+                    lum[0] * gold[2], lum[1] * gold[2], lum[2] * gold[2], 0f, 0f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+            icon.colorFilter = ColorMatrixColorFilter(matrix)
+            icon.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 24f
+                setColor(Color.BLACK)
+                setStroke(2, Color.parseColor("#D4AF37"))
+            }
+            return
+        }
         val accent = Color.parseColor(look.accentHex)
         when (look.iconStyle) {
             ThemeRotation.IconStyle.OUTLINE -> {

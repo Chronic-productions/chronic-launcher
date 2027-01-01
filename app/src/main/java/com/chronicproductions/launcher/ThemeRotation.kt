@@ -30,6 +30,14 @@ object ThemeRotation {
 
     val LOOKS = listOf(
         LookTheme(
+            id = "gold", name = "Gold on Black",
+            description = "Gold app icons on a black gradient — the default look.",
+            iconStyle = IconStyle.ROUND,
+            accentHex = "#D4AF37",
+            backgroundTopHex = "#000000",
+            backgroundBottomHex = "#141003"
+        ),
+        LookTheme(
             id = "smoke", name = "Smoke",
             description = "Monochrome outline icons on a soft black gradient.",
             iconStyle = IconStyle.OUTLINE,
@@ -91,7 +99,7 @@ object ThemeRotation {
     val INTERVAL_OPTIONS_DAYS = listOf(2, 3, 5, 7)
 
     const val DEFAULT_INTERVAL_DAYS = 3
-    const val DEFAULT_LOOK_ID = "smoke"
+    const val DEFAULT_LOOK_ID = "gold"
 
     fun lookFor(id: String?): LookTheme =
         LOOKS.firstOrNull { it.id == id } ?: LOOKS.first()

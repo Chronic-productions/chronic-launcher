@@ -191,8 +191,18 @@ class CompanionStore(context: Context) {
         set(value) = prefs.edit().putInt(KEY_ROTATION_INTERVAL_DAYS, value).apply()
 
     var currentLookId: String
-        get() = prefs.getString(KEY_CURRENT_LOOK, ThemeRotation.DEFAULT_LOOK_ID)
-            ?: ThemeRotation.DEFAULT_LOOK_ID
+        get() {
+            // One-time migration: gold-on-black became the default look
+            // (Jan 1, 2027), so existing installs still on the old smoke
+            // default switch to gold once. Rotation works normally after.
+            if (!prefs.getBoolean(KEY_GOLD_DEFAULT_APPLIED, false)) {
+                prefs.edit().putBoolean(KEY_GOLD_DEFAULT_APPLIED, true)
+                    .putString(KEY_CURRENT_LOOK, ThemeRotation.DEFAULT_LOOK_ID)
+                    .apply()
+            }
+            return prefs.getString(KEY_CURRENT_LOOK, ThemeRotation.DEFAULT_LOOK_ID)
+                ?: ThemeRotation.DEFAULT_LOOK_ID
+        }
         private set(value) = prefs.edit().putString(KEY_CURRENT_LOOK, value).apply()
 
     var lastRotationDate: String?
@@ -404,6 +414,7 @@ class CompanionStore(context: Context) {
         private const val KEY_ROTATION_ENABLED = "rotation_enabled"
         private const val KEY_ROTATION_INTERVAL_DAYS = "rotation_interval_days"
         private const val KEY_CURRENT_LOOK = "current_look"
+        private const val KEY_GOLD_DEFAULT_APPLIED = "gold_default_applied"
         private const val KEY_LAST_ROTATION_DATE = "last_rotation_date"
         private const val KEY_SUGGESTIONS_ENABLED = "suggestions_enabled"
         private const val KEY_SUGGESTION_FREQUENCY = "suggestion_frequency"
