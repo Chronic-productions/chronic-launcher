@@ -47,7 +47,7 @@ val decodeIconAssets by tasks.registering {
     outputs.dir(iconResDir)
     doLast {
         val outRoot = iconResDir.get().asFile
-        source.asFile.readLines().filter { it.isNotBlank() }.forEach { line ->
+        source.get().asFile.readLines().filter { it.isNotBlank() }.forEach { line ->
             val path = line.substringBefore(':')
             val data = java.util.Base64.getDecoder().decode(line.substringAfter(':'))
             val target = outRoot.resolve(path)
