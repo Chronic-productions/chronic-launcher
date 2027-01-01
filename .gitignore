@@ -11,3 +11,6 @@ local.properties
 app/build/
 *.apk
 *.aab
+
+# Generated launcher icon PNGs (decoded from app/icon-assets.b64.txt)
+app/src/main/res/mipmap-*/ic_launcher*.png
