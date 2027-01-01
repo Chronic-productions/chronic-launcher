@@ -3,20 +3,6 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-// Launcher icon PNGs are stored base64-encoded in icon-assets.b64.txt
-// (the GitHub push path is text-only) and decoded into res/ here,
-// before AGP reads resources. Generated PNGs are gitignored.
-run {
-    val assets = file("icon-assets.b64.txt")
-    val resDir = file("src/main/res")
-    assets.readLines().filter { it.isNotBlank() }.forEach { line ->
-        val target = resDir.resolve(line.substringBefore(':'))
-        target.parentFile.mkdirs()
-        target.writeBytes(
-            java.util.Base64.getDecoder().decode(line.substringAfter(':'))
-        )
-    }
-}
 
 android {
     namespace = "com.chronicproductions.launcher"
