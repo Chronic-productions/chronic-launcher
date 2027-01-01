@@ -49,7 +49,13 @@ class MainActivity : AppCompatActivity() {
     private var cachedApps: List<ResolveInfo>? = null
     private var dockPackages: Set<String> = emptySet()
     private var lastPanelActionAt: Long = 0
-    private var lastNavActionAt: Long = 0
+    // Separate nav guards: tapping the avatar must not swallow a
+    // Settings tap (or vice versa) within the guard window.
+    private var lastAvatarNavAt: Long = 0
+    private var lastSettingsNavAt: Long = 0
+    // Launch guard is per package: only a re-tap of the same app
+    // within the window is blocked.
+    private var lastLaunchPackage: String? = null
     private var lastLaunchAt: Long = 0
     private var isResumedNow: Boolean = false
     private var updateCheckInFlight: Boolean = false
@@ -59,7 +65,15 @@ class MainActivity : AppCompatActivity() {
     // for days, so a once-ever flag meant no re-prompt next day
     // and no offer of a newer release either.
     private var updatePromptedOn: String? = null
-    private var currentDialog: AlertDialog? = null
+    // Stack of open dialogs, top last. Dialogs can stack (folder
+    // dialog, then its app-options dialog on top); tracking only
+    // the newest orphaned the one underneath, so Home/destroy
+    // left it sitting on screen. currentDialog is the top, which
+    // keeps the "one dialog at a time" guard semantics.
+    private val dialogStack = mutableListOf<AlertDialog>()
+    private val currentDialog: AlertDialog?
+        get() = dialogStack.lastOrNull()
+    private var dismissingAllDialogs: Boolean = false
     // Drop outcomes waiting for their dialog (check-in + level-up
     // can both hit in one resume; show them one at a time).
     private val pendingDrops = mutableListOf<CompanionStore.DropOutcome>()
@@ -113,12 +127,12 @@ class MainActivity : AppCompatActivity() {
             showHint()
         }
         findViewById<CompanionAvatarView>(R.id.companionIcon).setOnClickListener {
-            if (navActionAllowed()) showAvatarStageDialog()
+            if (navActionAllowed(settings = false)) showAvatarStageDialog()
         }
         findViewById<Button>(R.id.settingsButton).setOnClickListener {
             // Double-tap used to stack two Settings instances,
             // the lower one stale.
-            if (navActionAllowed()) {
+            if (navActionAllowed(settings = true)) {
                 startActivity(Intent(this, SettingsActivity::class.java))
             }
         }
@@ -152,11 +166,12 @@ class MainActivity : AppCompatActivity() {
         return store.awardFeedback(requested, earned)
     }
 
-    /** Same double-tap guard for Settings/avatar navigation. */
-    private fun navActionAllowed(): Boolean {
+    /** Same double-tap guard for Settings/avatar navigation, per target. */
+    private fun navActionAllowed(settings: Boolean): Boolean {
         val now = SystemClock.elapsedRealtime()
-        if (now - lastNavActionAt < 600) return false
-        lastNavActionAt = now
+        val last = if (settings) lastSettingsNavAt else lastAvatarNavAt
+        if (now - last < 600) return false
+        if (settings) lastSettingsNavAt = now else lastAvatarNavAt = now
         return true
     }
 
@@ -167,24 +182,49 @@ class MainActivity : AppCompatActivity() {
      */
     private fun AlertDialog.Builder.showTracked(): AlertDialog {
         val dialog = create()
-        currentDialog = dialog
-        dialog.setOnDismissListener {
-            if (currentDialog === dialog) currentDialog = null
-        }
+        trackDialog(dialog)
         dialog.show()
         return dialog
     }
 
+    /**
+     * Push [dialog] on the stack; dismissing it removes just it
+     * (wherever it sits), restoring the dialog underneath as
+     * current. [onDismiss] chains any extra dismiss behavior the
+     * caller needs (e.g. showing the next queued drop) instead of
+     * overwriting this listener. It is skipped while dismissing
+     * the whole stack, so clearing dialogs cannot spawn a new one.
+     */
+    private fun trackDialog(dialog: AlertDialog, onDismiss: (() -> Unit)? = null) {
+        dialogStack.remove(dialog)
+        dialogStack.add(dialog)
+        dialog.setOnDismissListener {
+            dialogStack.remove(dialog)
+            if (!dismissingAllDialogs) onDismiss?.invoke()
+        }
+    }
+
+    /** Dismiss every stacked dialog, top first. */
+    private fun dismissAllDialogs() {
+        if (dialogStack.isEmpty()) return
+        dismissingAllDialogs = true
+        try {
+            // Copy: each dismiss removes itself from the stack.
+            dialogStack.toList().asReversed().forEach { it.dismiss() }
+        } finally {
+            dismissingAllDialogs = false
+            dialogStack.clear()
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        // Home pressed while a dialog was open: clear it.
-        currentDialog?.dismiss()
-        currentDialog = null
+        // Home pressed while dialogs were open: clear them all.
+        dismissAllDialogs()
     }
 
     override fun onDestroy() {
-        currentDialog?.dismiss()
-        currentDialog = null
+        dismissAllDialogs()
         super.onDestroy()
     }
 
@@ -278,7 +318,16 @@ class MainActivity : AppCompatActivity() {
         // (and pinned) into its own dock. Labels are loaded once
         // per app for the sort, not on every comparison.
         val apps = packageManager.queryIntentActivities(intent, PackageManager.MATCH_ALL)
-            .filter { it.activityInfo.packageName != packageName }
+            // MATCH_ALL includes disabled/non-exported activities;
+            // drop them before distinctBy so a dead activity cannot
+            // shadow the package's real launcher entry (or show a
+            // tile that can never launch).
+            .filter {
+                it.activityInfo.packageName != packageName &&
+                    it.activityInfo.enabled &&
+                    it.activityInfo.applicationInfo.enabled &&
+                    it.activityInfo.exported
+            }
             .distinctBy { it.activityInfo.packageName }
             .map { it to it.loadLabel(packageManager).toString().lowercase() }
             .sortedBy { it.second }
@@ -340,10 +389,7 @@ class MainActivity : AppCompatActivity() {
             .setView(grid)
             .setNegativeButton("Close", null)
             .create()
-        currentDialog = dialog
-        dialog.setOnDismissListener {
-            if (currentDialog === dialog) currentDialog = null
-        }
+        trackDialog(dialog)
         grid.adapter = AppAdapter(
             this, apps, store.currentLook(),
             onAppClicked = { app -> dialog.dismiss(); launchApp(app) },
@@ -604,12 +650,15 @@ class MainActivity : AppCompatActivity() {
         AlertDialog.Builder(this)
             .setTitle(label)
             .setItems(
-                arrayOf(if (pinned) "Remove from dock" else "Pin to dock")
+                arrayOf(if (pinned) "Unpin from dock" else "Pin to dock")
             ) { _, _ ->
                 if (pinned) store.removeDockPin(pkg) else store.pinToDock(pkg)
+                // "Unpinned", not "removed": an unpinned app can
+                // immediately refill the dock as alphabetical
+                // filler, so claiming removal would be wrong.
                 Toast.makeText(
                     this,
-                    if (pinned) "$label removed from dock" else "$label pinned to dock",
+                    if (pinned) "$label unpinned from dock" else "$label pinned to dock",
                     Toast.LENGTH_SHORT
                 ).show()
                 setupDock()
@@ -620,11 +669,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun launchApp(app: ResolveInfo) {
-        // Double-tap must not launch twice / double-count usage.
-        val now = SystemClock.elapsedRealtime()
-        if (now - lastLaunchAt < 600) return
-        lastLaunchAt = now
         val pkg = app.activityInfo.packageName
+        // Double-tap of the same app must not launch twice /
+        // double-count usage; a different app right after is a
+        // real tap, not a double-tap. Stamp only when the launch
+        // attempt proceeds, so a blocked re-tap does not extend
+        // the window.
+        val now = SystemClock.elapsedRealtime()
+        if (pkg == lastLaunchPackage && now - lastLaunchAt < 600) return
+        lastLaunchPackage = pkg
+        lastLaunchAt = now
         // Launch the exact activity the tile shows (label/icon
         // come from it); fall back to the package launch intent.
         val componentIntent = Intent(Intent.ACTION_MAIN)
@@ -713,9 +767,15 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<TextView>(R.id.stageName).text =
             "${stage.name} · Level $level / ${Companion.MAX_LEVEL}"
-        val cosmetic = Companion.highestOwnedUpgrade(store.unlockedItems())
+        // Every owned upgrade shows, not just the fanciest, so a
+        // lower purchase is never invisible after buying a higher one.
+        val cosmetics = Companion.ownedUpgrades(store.unlockedItems())
         findViewById<TextView>(R.id.stageLook).text =
-            if (cosmetic != null) "${stage.look} · ${cosmetic.name}" else stage.look
+            if (cosmetics.isNotEmpty()) {
+                "${stage.look} · " + cosmetics.joinToString(" · ") { it.name }
+            } else {
+                stage.look
+            }
         findViewById<TextView>(R.id.stagePersonality).text =
             "Personality: ${stage.personality}"
 
@@ -920,11 +980,7 @@ class MainActivity : AppCompatActivity() {
                 ).show()
             }
             .create()
-        currentDialog = dialog
-        dialog.setOnDismissListener {
-            if (currentDialog === dialog) currentDialog = null
-            showNextDrop()
-        }
+        trackDialog(dialog) { showNextDrop() }
         dialog.show()
     }
 

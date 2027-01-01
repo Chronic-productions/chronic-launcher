@@ -365,7 +365,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:backgroundTint="#000000"
+            android:backgroundTint="@color/surface"
             android:text="@string/support_button"
             android:textColor="@color/gold" />
 
@@ -382,7 +382,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:backgroundTint="#000000"
+            android:backgroundTint="@color/surface"
             android:text="@string/contact_button"
             android:textColor="@color/gold" />
 
@@ -399,7 +399,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:backgroundTint="#000000"
+            android:backgroundTint="@color/surface"
             android:text="Check for updates"
             android:textColor="@color/gold" />
 

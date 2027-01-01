@@ -215,19 +215,13 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun setupShopButton(buttonId: Int, type: Companion.UnlockType, itemId: String) {
-        findViewById<Button>(buttonId).setOnClickListener {
-            if (store.spend(type, itemId)) {
-                // Making a customization change earns SP (+15 from level 45).
-                Toast.makeText(
-                    this,
-                    "Unlocked! -${Companion.costOf(type)} SP, " + earnCustomization(),
-                    Toast.LENGTH_SHORT
-                ).show()
-            } else {
-                Toast.makeText(this, "Not enough SP yet, or already owned", Toast.LENGTH_SHORT).show()
-            }
-            refreshShop()
-        }
+        // Font/icon/layout/theme packs have no content behind them
+        // yet, so they must not take SP (or pay earn-back SP) for
+        // nothing: refreshShop disables the button and labels it
+        // "coming soon" (or "owned" for earlier buyers), and a
+        // click does nothing. Parameters kept for the call sites
+        // so re-enabling a real pack is a one-place change.
+        findViewById<Button>(buttonId).setOnClickListener { /* coming soon */ }
     }
 
     /**
@@ -273,20 +267,32 @@ class SettingsActivity : AppCompatActivity() {
                 }
                 isEnabled = !owned && level >= upgrade.requiredLevel
                 setOnClickListener {
-                    if (store.spendUpgrade(upgrade)) {
-                        Toast.makeText(
-                            this@SettingsActivity,
-                            "Unlocked ${upgrade.name}! -${upgrade.costSp} SP",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    } else {
-                        Toast.makeText(
-                            this@SettingsActivity,
-                            "Not enough SP yet, or already owned",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                    refreshShop()
+                    // Confirm before spending: a stray tap must not
+                    // drain balance SP on a cosmetic.
+                    AlertDialog.Builder(this@SettingsActivity)
+                        .setTitle("Buy ${upgrade.name}?")
+                        .setMessage(
+                            "${upgrade.name} costs ${upgrade.costSp} SP. " +
+                                "Your balance is ${store.balanceSp} SP."
+                        )
+                        .setPositiveButton("Buy") { _, _ ->
+                            if (store.spendUpgrade(upgrade)) {
+                                Toast.makeText(
+                                    this@SettingsActivity,
+                                    "Unlocked ${upgrade.name}! -${upgrade.costSp} SP",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            } else {
+                                Toast.makeText(
+                                    this@SettingsActivity,
+                                    "Not enough SP yet, or already owned",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                            refreshShop()
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
                 }
             }
             container.addView(button)
@@ -820,8 +826,9 @@ class SettingsActivity : AppCompatActivity() {
                     suggestionTimingText()
             }
 
-        // Owned packs say so and disable, like upgrades do;
-        // tapping one used to give an ambiguous toast.
+        // Packs have no content yet: owned ones say so, the rest
+        // say "coming soon", and all are disabled so no SP is
+        // taken for nothing.
         val packs = listOf(
             Triple(R.id.buyFontButton, "font-pack", R.string.buy_font),
             Triple(R.id.buyIconButton, "icon-pack", R.string.buy_icon),
@@ -831,12 +838,9 @@ class SettingsActivity : AppCompatActivity() {
         for ((buttonId, itemId, labelRes) in packs) {
             val button = findViewById<Button>(buttonId)
             val owned = store.isUnlocked(itemId)
-            button.text = if (owned) {
-                getString(labelRes) + " — owned"
-            } else {
-                getString(labelRes)
-            }
-            button.isEnabled = !owned
+            button.text = getString(labelRes) +
+                if (owned) " — owned" else " — coming soon"
+            button.isEnabled = false
         }
 
         refreshUpgrades()

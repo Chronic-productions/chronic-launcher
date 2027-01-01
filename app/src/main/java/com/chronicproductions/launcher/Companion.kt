@@ -314,6 +314,10 @@ object Companion {
     fun highestOwnedUpgrade(unlockedItems: Set<String>): CompanionUpgrade? =
         UPGRADES.lastOrNull { it.id in unlockedItems }
 
+    /** Every owned cosmetic upgrade, in shop order. */
+    fun ownedUpgrades(unlockedItems: Set<String>): List<CompanionUpgrade> =
+        UPGRADES.filter { it.id in unlockedItems }
+
     enum class UnlockType { FONT_PACK, ICON_PACK, LAYOUT, THEME }
 
     fun costOf(type: UnlockType): Int = when (type) {

@@ -17,10 +17,10 @@ object CompanionAvatars {
         Style("orb", "Orb", "●"),
         Style("spark", "Spark", "✦"),
         Style("moon", "Shade Moon", "☾"),
-        Style("flame", "Flame", "♨"),
+        Style("flame", "Flame", "♨\uFE0E"),
         Style("star", "Star", "★"),
         Style("crown", "Crown", "♛"),
-        Style("bolt", "Bolt", "⚡"),
+        Style("bolt", "Bolt", "⚡\uFE0E"),
         Style("eye", "Eye", "◉")
     )
 

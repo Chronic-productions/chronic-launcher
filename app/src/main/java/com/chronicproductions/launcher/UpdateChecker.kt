@@ -44,10 +44,17 @@ object UpdateChecker {
     private const val KEY_LAST_CHECK = "last_check_date"
     private const val KEY_PROMPTED_DATE = "prompted_date"
 
-    /** True if an update prompt already showed today (any screen). */
-    fun promptedToday(context: Context): Boolean =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(KEY_PROMPTED_DATE, null) == LocalDate.now().toString()
+    /**
+     * True if an update prompt already showed today (any screen).
+     * A future stored date (clock set forward, then back) also
+     * counts, matching check()'s guard, instead of re-prompting
+     * every launch until the real date catches up.
+     */
+    fun promptedToday(context: Context): Boolean {
+        val prompted = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_PROMPTED_DATE, null)
+        return prompted != null && prompted >= LocalDate.now().toString()
+    }
 
     /**
      * Record that an update prompt showed today, so tapping
