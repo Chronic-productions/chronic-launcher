@@ -25,5 +25,14 @@
     <string name="suggestions_switch">Let my companion suggest things through the week</string>
     <string name="frequency_few">A few times a week</string>
     <string name="frequency_daily">Every day</string>
+    <string name="background_heading">Daily background</string>
+    <string name="daily_background_switch">Change my background every day</string>
+    <string name="pick_background">Pick a fixed background</string>
+    <string name="look_heading">Icon look</string>
+    <string name="pick_look">Pick icon look (gold/black and more)</string>
+    <string name="folders_heading">Folders</string>
+    <string name="folders_status">Tap a folder to rename it or change its color. Long-press apps on the home screen to move them; your companion suggests placements there.</string>
+    <string name="avatars_heading">Companion avatars</string>
+    <string name="avatars_status">Each evolution stage has its own avatar. It auto-applies when you reach the stage; tap a stage to change its style and color.</string>
     <string name="back">Back</string>
 </resources>

@@ -243,6 +243,32 @@ class CompanionStore(context: Context) {
         return next
     }
 
+    /** Pick a specific look (icon style/accent) in Settings. Free. */
+    fun setLook(lookId: String) {
+        currentLookId = ThemeRotation.lookFor(lookId).id
+    }
+
+    // --- Daily backgrounds (code-generated cosmic variants) ---
+    // On by default: background changes every day, picked from the
+    // date. Off: the fixed background JP picked, or the look's own
+    // gradient if he never picked one. Local prefs only.
+
+    var dailyBackgroundEnabled: Boolean
+        get() = prefs.getBoolean(KEY_DAILY_BG_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_DAILY_BG_ENABLED, value).apply()
+
+    var fixedBackgroundId: String?
+        get() = prefs.getString(KEY_FIXED_BG_ID, null)
+        set(value) = prefs.edit().putString(KEY_FIXED_BG_ID, value).apply()
+
+    /** Background variant to show today, or null for the look gradient. */
+    fun currentBackground(today: LocalDate = LocalDate.now()): DailyBackgrounds.Variant? =
+        when {
+            dailyBackgroundEnabled -> DailyBackgrounds.variantForDate(today)
+            fixedBackgroundId != null -> DailyBackgrounds.variantFor(fixedBackgroundId)
+            else -> null
+        }
+
     // --- Weekly suggestions: local usage tracking ---
     // Everything is local-only: which apps are opened, when, and which
     // suggestions were applied. No account, no cloud sync. Counts decay
@@ -505,6 +531,8 @@ class CompanionStore(context: Context) {
         private const val KEY_CURRENT_LOOK = "current_look"
         private const val KEY_GOLD_DEFAULT_APPLIED = "gold_default_applied"
         private const val KEY_LAST_ROTATION_DATE = "last_rotation_date"
+        private const val KEY_DAILY_BG_ENABLED = "daily_bg_enabled"
+        private const val KEY_FIXED_BG_ID = "fixed_bg_id"
         private const val KEY_STAGE_AVATARS = "stage_avatars"
         private const val KEY_FOLDER_ASSIGNMENTS = "folder_assignments"
         private const val KEY_CUSTOM_FOLDERS = "custom_folders"

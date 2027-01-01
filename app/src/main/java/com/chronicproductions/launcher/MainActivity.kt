@@ -395,13 +395,20 @@ class MainActivity : AppCompatActivity() {
      * companion changed the look today.
      */
     private fun applyLook(look: ThemeRotation.LookTheme) {
-        val background = GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(
-                Color.parseColor(look.backgroundTopHex),
-                Color.parseColor(look.backgroundBottomHex)
+        // Daily cosmic background (date-based) or JP's fixed pick;
+        // falls back to the look's gradient when neither applies.
+        val daily = store.currentBackground()
+        val background = if (daily != null) {
+            DailyBackgrounds.drawable(daily)
+        } else {
+            GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(
+                    Color.parseColor(look.backgroundTopHex),
+                    Color.parseColor(look.backgroundBottomHex)
+                )
             )
-        )
+        }
         findViewById<View>(R.id.rootLayout).background = background
 
         val accent = Color.parseColor(look.accentHex)

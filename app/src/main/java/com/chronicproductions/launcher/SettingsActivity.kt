@@ -1,12 +1,15 @@
 package com.chronicproductions.launcher
 
+import android.graphics.Color
 import android.os.Bundle
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.RadioGroup
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 
 /**
@@ -28,6 +31,10 @@ class SettingsActivity : AppCompatActivity() {
 
         refreshShop()
         setupRotationControls()
+        setupBackgroundControls()
+        setupLookControls()
+        refreshFolders()
+        refreshAvatars()
         setupSuggestionControls()
 
         findViewById<Button>(R.id.backButton).setOnClickListener { finish() }
@@ -155,6 +162,194 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     /**
+     * Daily background controls: on/off toggle (date-based cosmic
+     * variants, generated in code) and a fixed-background picker.
+     * Picking a fixed background turns daily rotation off.
+     */
+    private fun setupBackgroundControls() {
+        val bgSwitch = findViewById<Switch>(R.id.dailyBackgroundSwitch)
+        bgSwitch.isChecked = store.dailyBackgroundEnabled
+        bgSwitch.setOnCheckedChangeListener { _, checked ->
+            store.dailyBackgroundEnabled = checked
+            refreshShop()
+        }
+        findViewById<Button>(R.id.pickBackgroundButton).setOnClickListener {
+            val variants = DailyBackgrounds.VARIANTS
+            AlertDialog.Builder(this)
+                .setTitle("Fixed background")
+                .setItems(variants.map { it.name }.toTypedArray()) { _, which ->
+                    store.fixedBackgroundId = variants[which].id
+                    store.dailyBackgroundEnabled = false
+                    bgSwitch.isChecked = false
+                    Toast.makeText(
+                        this, "Background: ${variants[which].name}", Toast.LENGTH_SHORT
+                    ).show()
+                    refreshShop()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+    }
+
+    /** Icon look picker: gold/black default plus the other looks. */
+    private fun setupLookControls() {
+        findViewById<Button>(R.id.pickLookButton).setOnClickListener {
+            val looks = ThemeRotation.LOOKS
+            AlertDialog.Builder(this)
+                .setTitle("Icon look")
+                .setItems(
+                    looks.map { "${it.name} — ${it.description}" }.toTypedArray()
+                ) { _, which ->
+                    store.setLook(looks[which].id)
+                    Toast.makeText(
+                        this, "Look: ${looks[which].name}", Toast.LENGTH_SHORT
+                    ).show()
+                    refreshShop()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+    }
+
+    /** Folder list: tap to rename or recolor; new folder at the end. */
+    private fun refreshFolders() {
+        val container = findViewById<LinearLayout>(R.id.foldersContainer)
+        container.removeAllViews()
+        for (folder in store.folders()) {
+            val button = Button(this).apply {
+                text = "● ${folder.name}"
+                setTextColor(Color.parseColor(folder.colorHex))
+                setOnClickListener { showFolderEditDialog(folder) }
+            }
+            container.addView(button)
+        }
+        val newButton = Button(this).apply {
+            text = "+ New folder"
+            setOnClickListener { showNewFolderDialog() }
+        }
+        container.addView(newButton)
+    }
+
+    private fun showFolderEditDialog(folder: Folders.Folder) {
+        AlertDialog.Builder(this)
+            .setTitle(folder.name)
+            .setItems(arrayOf("Rename folder", "Change color")) { _, which ->
+                if (which == 0) showRenameFolderDialog(folder)
+                else showFolderColorDialog(folder)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showRenameFolderDialog(folder: Folders.Folder) {
+        val input = EditText(this).apply { setText(folder.name) }
+        AlertDialog.Builder(this)
+            .setTitle("Rename folder")
+            .setView(input)
+            .setPositiveButton("Save") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isNotEmpty()) {
+                    store.saveFolder(folder.copy(name = name))
+                    refreshFolders()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showFolderColorDialog(folder: Folders.Folder) {
+        val colors = Folders.NEW_FOLDER_COLORS +
+            Folders.DEFAULTS.map { it.colorHex }
+        val labels = colors.map { "● $it" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("${folder.name} color")
+            .setItems(labels) { _, which ->
+                store.saveFolder(folder.copy(colorHex = colors[which]))
+                refreshFolders()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showNewFolderDialog() {
+        val input = EditText(this).apply { hint = "Folder name" }
+        AlertDialog.Builder(this)
+            .setTitle("New folder")
+            .setView(input)
+            .setPositiveButton("Create") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isNotEmpty()) {
+                    val color = Folders.NEW_FOLDER_COLORS[
+                        store.folders().size % Folders.NEW_FOLDER_COLORS.size
+                    ]
+                    val id = "custom-" + name.lowercase()
+                        .replace(Regex("[^a-z0-9]+"), "-").trim('-') +
+                        "-" + System.currentTimeMillis()
+                    store.saveFolder(Folders.Folder(id, name, color))
+                    refreshFolders()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    /**
+     * Per-stage companion avatars: auto-applied default per stage,
+     * tap an unlocked stage to change style + color.
+     */
+    private fun refreshAvatars() {
+        val container = findViewById<LinearLayout>(R.id.avatarsContainer)
+        container.removeAllViews()
+        val level = store.level()
+        for (stage in Companion.STAGES) {
+            val unlocked = level >= stage.level
+            val avatar = store.avatarFor(stage.name)
+            val button = Button(this).apply {
+                text = if (unlocked) {
+                    "${CompanionAvatars.styleFor(avatar.styleId).symbol} " +
+                        "${stage.name} (Lv ${stage.level}) — " +
+                        CompanionAvatars.styleFor(avatar.styleId).name
+                } else {
+                    "${stage.name} — locked, reach Level ${stage.level}"
+                }
+                if (unlocked) setTextColor(Color.parseColor(avatar.colorHex))
+                isEnabled = unlocked
+                setOnClickListener { showAvatarStyleDialog(stage) }
+            }
+            container.addView(button)
+        }
+    }
+
+    private fun showAvatarStyleDialog(stage: Companion.EvolutionStage) {
+        val styles = CompanionAvatars.STYLES
+        AlertDialog.Builder(this)
+            .setTitle("${stage.name} avatar style")
+            .setItems(styles.map { "${it.symbol}  ${it.name}" }.toTypedArray()) { _, which ->
+                showAvatarColorDialog(stage, styles[which].id)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showAvatarColorDialog(stage: Companion.EvolutionStage, styleId: String) {
+        val colors = CompanionAvatars.COLORS
+        AlertDialog.Builder(this)
+            .setTitle("${stage.name} avatar color")
+            .setItems(colors.map { it.second }.toTypedArray()) { _, which ->
+                store.saveAvatar(
+                    stage.name,
+                    CompanionAvatars.Avatar(styleId, colors[which].first)
+                )
+                Toast.makeText(
+                    this, "${stage.name} avatar updated", Toast.LENGTH_SHORT
+                ).show()
+                refreshAvatars()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    /**
      * Weekly suggestion controls: on/off toggle, and how often —
      * a few times a week (Mon, Wed, Fri) or every day. Default: on,
      * a few times a week. Suggestions are suggestions only; applying
@@ -220,6 +415,21 @@ class SettingsActivity : AppCompatActivity() {
             } else {
                 "Auto-rotation off — your companion won't change the look. " +
                     "Current look: ${look.name}."
+            }
+
+        findViewById<TextView>(R.id.backgroundStatus).text =
+            if (store.dailyBackgroundEnabled) {
+                "Daily background on — today: " +
+                    "${DailyBackgrounds.variantForDate().name}. " +
+                    "It changes on its own every day."
+            } else {
+                val fixed = store.fixedBackgroundId
+                if (fixed != null) {
+                    "Daily background off — fixed: " +
+                        "${DailyBackgrounds.variantFor(fixed).name}."
+                } else {
+                    "Daily background off — using your look's background."
+                }
             }
 
         findViewById<TextView>(R.id.suggestionStatus).text =
