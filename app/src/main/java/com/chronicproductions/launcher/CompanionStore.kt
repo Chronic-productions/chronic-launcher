@@ -373,14 +373,14 @@ class CompanionStore(context: Context) {
         }
         val daysSince = ChronoUnit.DAYS.between(last, today)
         if (daysSince < rotationIntervalDays) return null
-        val next = ThemeRotation.nextLook(currentLookId)
+        val next = ThemeRotation.nextLook(currentLookId, ownedLooks())
         saveLook(next.id, today, autoRotated = true)
         return next
     }
 
     /** Change the look right now. Free — rotation never costs SP. */
     fun rotateNow(today: LocalDate = LocalDate.now()): ThemeRotation.LookTheme {
-        val next = ThemeRotation.nextLook(currentLookId)
+        val next = ThemeRotation.nextLook(currentLookId, ownedLooks())
         saveLook(next.id, today, autoRotated = false)
         return next
     }
@@ -407,6 +407,93 @@ class CompanionStore(context: Context) {
         // silently reset the auto-rotation timer either.
         if (resolved == currentLookId) return
         saveLook(resolved, today, autoRotated = false)
+    }
+
+    // --- Collectible drop looks (40 series, see DropLooks) ---
+    // Starter looks are owned by default; drop series are owned
+    // once they drop. Rolls only happen on the legit hooks:
+    // daily check-in (once a day), level-up (once per level),
+    // evolution (guaranteed). Guards match the clock-back rules
+    // elsewhere: a future-dated roll record blocks re-rolls.
+
+    /** Drop series ids JP owns. */
+    fun ownedDropLookIds(): Set<String> =
+        (prefs.getStringSet(KEY_OWNED_DROP_LOOKS, emptySet()) ?: emptySet())
+            .filter { DropLooks.seriesFor(it) != null }
+            .toSet()
+
+    /** Looks JP can equip/rotate through: starters + owned drops. */
+    fun ownedLooks(): List<ThemeRotation.LookTheme> {
+        val owned = ownedDropLookIds()
+        return ThemeRotation.LOOKS +
+            DropLooks.ALL.filter { it.id in owned }.map { it.toLookTheme() }
+    }
+
+    /** What a drop roll produced: a new series, or bonus SP. */
+    data class DropOutcome(val series: DropLooks.Series?, val bonusSp: Int)
+
+    /**
+     * Roll for a drop look. Returns null when the trigger's guard
+     * already ran (check-in roll done today / this level already
+     * rolled) or the chance roll missed. A hit never duplicates:
+     * the series comes from the unowned pool, and once all 40 are
+     * owned a hit converts to +50 SP (daily cap still applies).
+     */
+    fun rollForDrop(
+        trigger: DropLooks.Trigger,
+        today: LocalDate = LocalDate.now(),
+        random: kotlin.random.Random = kotlin.random.Random.Default
+    ): DropOutcome? {
+        when (trigger) {
+            DropLooks.Trigger.CHECK_IN -> {
+                val last = prefs.getString(KEY_LAST_DROP_ROLL_DATE, null)
+                // >= : today already rolled, or a future record
+                // (clock moved back) must not be overwritten.
+                if (last != null && last >= today.toString()) return null
+                prefs.edit().putString(KEY_LAST_DROP_ROLL_DATE, today.toString()).apply()
+            }
+            DropLooks.Trigger.LEVEL_UP, DropLooks.Trigger.EVOLUTION -> {
+                val level = level()
+                if (prefs.getInt(KEY_LAST_DROP_LEVEL, 0) >= level &&
+                    trigger == DropLooks.Trigger.LEVEL_UP
+                ) {
+                    return null
+                }
+                prefs.edit().putInt(KEY_LAST_DROP_LEVEL, level).apply()
+            }
+        }
+        if (random.nextDouble() >= DropLooks.dropChance(trigger, level())) {
+            return null
+        }
+        val series = DropLooks.rollDrop(ownedDropLookIds(), random)
+        if (series == null) {
+            // Collection complete: convert the drop to SP.
+            return DropOutcome(null, earn(50))
+        }
+        prefs.edit()
+            .putStringSet(KEY_OWNED_DROP_LOOKS, ownedDropLookIds() + series.id)
+            .apply()
+        return DropOutcome(series, 0)
+    }
+
+    /**
+     * Customization SP for equipping a drop look, once per look
+     * ever (not per day — flipping looks must not farm). Returns
+     * SP added, or null if this look already paid. If the daily
+     * cap zeroed the award it is not recorded, so equipping again
+     * tomorrow can still pay.
+     */
+    fun awardDropEquipOnce(lookId: String): Int? {
+        val awarded = prefs.getStringSet(KEY_DROP_EQUIP_AWARDED, emptySet())
+            ?: emptySet()
+        if (lookId in awarded) return null
+        val added = earn(CompanionLogic.customizationSp(level()))
+        if (added > 0) {
+            prefs.edit()
+                .putStringSet(KEY_DROP_EQUIP_AWARDED, awarded + lookId)
+                .apply()
+        }
+        return added
     }
 
     // --- Daily backgrounds (code-generated cosmic variants) ---
@@ -795,5 +882,9 @@ class CompanionStore(context: Context) {
         private const val KEY_AWARDED_DATE = "awarded_date"
         private const val KEY_AWARDED_KEYS = "awarded_keys"
         private const val KEY_DISMISSED_SUGGESTIONS = "dismissed_suggestions"
+        private const val KEY_OWNED_DROP_LOOKS = "owned_drop_looks"
+        private const val KEY_LAST_DROP_ROLL_DATE = "last_drop_roll_date"
+        private const val KEY_LAST_DROP_LEVEL = "last_drop_level"
+        private const val KEY_DROP_EQUIP_AWARDED = "drop_equip_awarded"
     }
 }

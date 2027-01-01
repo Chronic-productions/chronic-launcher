@@ -31,6 +31,20 @@ and evolves as you use it. Dark, minimal style throughout.
   the launcher is actually used (which apps get opened, when) and turns
   that into little subtle suggestions through the week, matched to its
   evolution stage. Suggestions only — you confirm before one is applied.
+- **Detailed companion avatars** (`CompanionAvatarView.kt`) — each
+  evolution stage is a code-drawn character (glowing body, eyes, aura,
+  particles, wings/halo/flame hair/star crown/jets/crown), auto-applied
+  on evolution and changeable per stage (style + color).
+- **Detailed icon tiles** — gradient tile, glow stroke, top shine and
+  inner shadow around a duotone app glyph that stays recognizable.
+- **40 collectible drop look series** (`DropLooks.kt`) — Common 16,
+  Rare 12, Epic 8, Legendary 4 (Blood Moon, Emerald Void, Solar Gold,
+  Neon District, Event Horizon, Zenith Prime, …). Looks drop randomly
+  at daily check-in (20–30%) and level-ups (35%), and always on
+  evolution. No duplicates; a completed collection converts drops to
+  bonus SP. Owned vs locked (???) collection in Settings; tap to equip.
+  The 8 starter looks are owned by default, and auto-rotation only
+  cycles through looks you own.
 
 All companion data is small and local (SharedPreferences). No account, no
 cloud sync in v1.

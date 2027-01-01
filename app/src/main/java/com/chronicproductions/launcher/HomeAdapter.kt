@@ -72,11 +72,37 @@ class HomeAdapter(
                 width = (tileDp * density).toInt()
                 height = (tileDp * density).toInt()
             }
-            holder.tile.background = GradientDrawable().apply {
+            // Detailed folder tile: gradient in the folder's own
+            // color, light glow stroke, top shine — mini icons
+            // inside keep their real colors.
+            val folderColor = Color.parseColor(folder.colorHex)
+            val folderDark = Color.rgb(
+                (Color.red(folderColor) * 0.45f).toInt(),
+                (Color.green(folderColor) * 0.45f).toInt(),
+                (Color.blue(folderColor) * 0.45f).toInt()
+            )
+            val folderLight = Color.rgb(
+                (Color.red(folderColor) + (255 - Color.red(folderColor)) * 0.45f).toInt(),
+                (Color.green(folderColor) + (255 - Color.green(folderColor)) * 0.45f).toInt(),
+                (Color.blue(folderColor) + (255 - Color.blue(folderColor)) * 0.45f).toInt()
+            )
+            holder.tile.background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(folderColor, folderDark)
+            ).apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = 14f * density
-                setColor(Color.parseColor(folder.colorHex))
+                setStroke((1.2f * density).toInt().coerceAtLeast(1), folderLight)
             }
+            holder.tile.foreground = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(
+                    Color.argb(56, 255, 255, 255),
+                    Color.TRANSPARENT,
+                    Color.argb(90, 0, 0, 0)
+                )
+            ).apply { cornerRadius = 14f * density }
+            holder.tile.clipToOutline = true
             // Mini icons of the first apps inside, real colors so the
             // folder contents are recognizable at a glance.
             holder.miniIcons.removeAllViews()
@@ -110,9 +136,7 @@ class HomeAdapter(
                 app.loadLabel(pm)
             }
             holder.label.typeface = AppAdapter.typefaceFor(fontName)
-            holder.label.setTextColor(
-                if (look.id == "gold") Color.parseColor("#D4AF37") else Color.WHITE
-            )
+            holder.label.setTextColor(AppAdapter.labelColor(look))
             holder.itemView.setOnClickListener { onAppClicked(app) }
             holder.itemView.setOnLongClickListener {
                 onAppLongClicked(app)

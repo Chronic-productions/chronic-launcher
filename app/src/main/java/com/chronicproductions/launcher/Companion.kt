@@ -152,7 +152,7 @@ object Companion {
     val STAGES = listOf(
         EvolutionStage(
             level = 1, minLifetimeSp = spForLevel(1), name = "Spark",
-            look = "A small monochrome dot",
+            look = "Tiny glowing orb, small wings, star antenna",
             personality = "Terse",
             hintStyle = "Short one-line hints. Suggests fonts and icons.",
             abilities = listOf("Suggest fonts", "Suggest icons"),
@@ -160,7 +160,7 @@ object Companion {
         ),
         EvolutionStage(
             level = 20, minLifetimeSp = spForLevel(20), name = "Glow",
-            look = "Simple shape with the accent color",
+            look = "Brighter orb with a halo ring and wings",
             personality = "Helpful",
             hintStyle = "Hints get specific (\"try this font with these icons\"). Remembers your preferences and can preview a change before you apply it.",
             abilities = listOf(
@@ -171,7 +171,7 @@ object Companion {
         ),
         EvolutionStage(
             level = 40, minLifetimeSp = spForLevel(40), name = "Flare",
-            look = "Fuller shape, subtle animation",
+            look = "Flame hair and flame wings",
             personality = "Playful",
             hintStyle = "Suggests full themes and layouts, explains why, and chains suggestions into sets.",
             abilities = listOf(
@@ -182,7 +182,7 @@ object Companion {
         ),
         EvolutionStage(
             level = 60, minLifetimeSp = spForLevel(60), name = "Nova",
-            look = "Distinct silhouette, more expressive",
+            look = "Star crown with an orbit ring",
             personality = "Confident",
             hintStyle = "Two hints a day. Recalls past choices and builds sets around how you actually use the phone.",
             abilities = listOf(
@@ -193,7 +193,7 @@ object Companion {
         ),
         EvolutionStage(
             level = 80, minLifetimeSp = spForLevel(80), name = "Quasar",
-            look = "Bright core with an orbit ring",
+            look = "Twin jets, twin orbits, bright core",
             personality = "Wise",
             hintStyle = "Previews full combinations, plans the week of suggestions around your habits, and keeps hints short.",
             abilities = listOf(
@@ -204,7 +204,7 @@ object Companion {
         ),
         EvolutionStage(
             level = MAX_LEVEL, minLifetimeSp = spForLevel(MAX_LEVEL), name = "Zenith",
-            look = "Final form, full personality",
+            look = "Final form — big wings, crown, halo, gold eyes",
             personality = "Confident",
             hintStyle = "Proactive suggestions and up to three hints a day. The companion at its best.",
             abilities = listOf(

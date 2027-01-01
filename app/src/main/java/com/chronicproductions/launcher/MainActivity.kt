@@ -60,6 +60,9 @@ class MainActivity : AppCompatActivity() {
     // and no offer of a newer release either.
     private var updatePromptedOn: String? = null
     private var currentDialog: AlertDialog? = null
+    // Drop outcomes waiting for their dialog (check-in + level-up
+    // can both hit in one resume; show them one at a time).
+    private val pendingDrops = mutableListOf<CompanionStore.DropOutcome>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -109,7 +112,7 @@ class MainActivity : AppCompatActivity() {
             store.markHintShown()
             showHint()
         }
-        findViewById<TextView>(R.id.companionIcon).setOnClickListener {
+        findViewById<CompanionAvatarView>(R.id.companionIcon).setOnClickListener {
             if (navActionAllowed()) showAvatarStageDialog()
         }
         findViewById<Button>(R.id.settingsButton).setOnClickListener {
@@ -243,6 +246,8 @@ class MainActivity : AppCompatActivity() {
         val checkIn = store.dailyCheckIn()
         if (checkIn > 0) {
             Toast.makeText(this, "Daily check-in +$checkIn SP", Toast.LENGTH_SHORT).show()
+            // Daily drop roll (once a day, guarded in the store).
+            store.rollForDrop(DropLooks.Trigger.CHECK_IN)?.let { pendingDrops.add(it) }
         }
         // Also pays any evolution bonus owed from an earlier earn
         // that crossed a stage without announcing it.
@@ -258,6 +263,7 @@ class MainActivity : AppCompatActivity() {
         setupAppGrid()
         setupDock()
         refreshCompanionPanel()
+        showNextDrop()
         pendingUpdate?.let { pendingUpdate = null; showUpdatePrompt(it) }
         checkForUpdate()
     }
@@ -674,6 +680,14 @@ class MainActivity : AppCompatActivity() {
         // bonus paid and announced here.
         val bonus = store.reconcileEvolutionBonus()
         val stageAfter = store.stage()
+        // Drop rolls: evolution guarantees a drop, level-up rolls.
+        // Guarded once per level in the store, so repeat calls
+        // here (every resume/earn) cannot re-roll the same level.
+        when {
+            bonus > 0 -> store.rollForDrop(DropLooks.Trigger.EVOLUTION)
+            store.level() > levelBefore -> store.rollForDrop(DropLooks.Trigger.LEVEL_UP)
+            else -> null
+        }?.let { pendingDrops.add(it) }
         if (bonus > 0) {
             Toast.makeText(
                 this,
@@ -737,19 +751,21 @@ class MainActivity : AppCompatActivity() {
         // Per-stage avatar: auto-applied when the stage is reached,
         // manually changeable per unlocked stage (tap the avatar).
         val avatar = store.avatarFor(stage.name)
-        val avatarView = findViewById<TextView>(R.id.companionIcon)
-        avatarView.text = CompanionAvatars.styleFor(avatar.styleId).symbol
-        avatarView.setTextColor(Color.parseColor(avatar.colorHex))
-        avatarView.background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(Color.BLACK)
-            setStroke(3, Color.parseColor(avatar.colorHex))
-        }
+        findViewById<CompanionAvatarView>(R.id.companionIcon).setAvatar(
+            stageName = stage.name,
+            styleId = avatar.styleId,
+            colorHex = avatar.colorHex,
+            // Current look's secondary accent colors the aura.
+            accent2Hex = store.currentLook().accent2Hex
+        )
 
         // Applying a hint earns more SP at higher levels (Sharp hints perk).
         applyHintButton.text = "Apply hint (+${Companion.applyHintSp(level)} SP)"
 
         showHint()
+        // A level-up/evolution earn just before this refresh may
+        // have queued a drop dialog.
+        showNextDrop()
     }
 
     /**
@@ -854,6 +870,80 @@ class MainActivity : AppCompatActivity() {
             }
             .setNegativeButton("Cancel", null)
             .showTracked()
+    }
+
+    /** Show queued drop dialogs one at a time. */
+    private fun showNextDrop() {
+        if (pendingDrops.isEmpty() || isFinishing || isDestroyed) return
+        if (!isResumedNow) return // shown on next resume
+        if (currentDialog != null) return // one dialog at a time
+        val outcome = pendingDrops.removeAt(0)
+        val series = outcome.series
+        if (series == null) {
+            Toast.makeText(
+                this,
+                "Drop roll hit — collection complete, +${outcome.bonusSp} SP instead",
+                Toast.LENGTH_LONG
+            ).show()
+            showNextDrop()
+            return
+        }
+        val density = resources.displayMetrics.density
+        val preview = ImageView(this).apply {
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                (96 * density).toInt(), (96 * density).toInt()
+            ).apply { gravity = android.view.Gravity.CENTER }
+            setImageDrawable(DropLooks.previewDrawable(series, 18f * density))
+        }
+        val message = TextView(this).apply {
+            text = "${series.rarity.label} series\n${series.description}\n" +
+                "${store.ownedDropLookIds().size} of ${DropLooks.ALL.size} drop looks collected."
+            setPadding((24 * density).toInt(), (12 * density).toInt(),
+                (24 * density).toInt(), 0)
+            gravity = android.view.Gravity.CENTER
+        }
+        val container = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(0, (16 * density).toInt(), 0, 0)
+            addView(preview)
+            addView(message)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("✦ New look dropped: ${series.name}!")
+            .setView(container)
+            .setPositiveButton("Equip now") { _, _ -> equipDropLook(series) }
+            .setNegativeButton("Later") { _, _ ->
+                Toast.makeText(
+                    this,
+                    "${series.name} is in Settings → Look collection",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            .create()
+        currentDialog = dialog
+        dialog.setOnDismissListener {
+            if (currentDialog === dialog) currentDialog = null
+            showNextDrop()
+        }
+        dialog.show()
+    }
+
+    /** Equip a dropped look: colors + tiles change, SP once per look. */
+    private fun equipDropLook(series: DropLooks.Series) {
+        val lifetimeBefore = store.lifetimeSp
+        store.setLook(series.id)
+        val requested = Companion.customizationSp(store.level())
+        val awarded = store.awardDropEquipOnce(series.id)
+        val feedback = when {
+            awarded == null -> ""
+            awarded > 0 -> " " + store.awardFeedback(requested, awarded)
+            else -> " " + store.awardFeedback(requested, 0)
+        }
+        Toast.makeText(this, "Look equipped: ${series.name}$feedback", Toast.LENGTH_SHORT).show()
+        announceProgress(lifetimeBefore)
+        setupAppGrid()
+        setupDock()
+        refreshCompanionPanel()
     }
 
     /**

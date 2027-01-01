@@ -7,6 +7,7 @@ import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -68,9 +69,7 @@ class AppAdapter(
             app.loadLabel(pm)
         }
         holder.label.typeface = typefaceFor(fontName)
-        holder.label.setTextColor(
-            if (look.id == "gold") Color.parseColor("#D4AF37") else Color.WHITE
-        )
+        holder.label.setTextColor(labelColor(look))
         holder.itemView.setOnClickListener { onAppClicked(app) }
         holder.itemView.setOnLongClickListener {
             onAppLongClicked?.invoke(app)
@@ -102,11 +101,13 @@ class AppAdapter(
          * Style one icon for the current look. Shared with
          * HomeAdapter for loose apps on the home grid.
          *
-         * Every look uses a luminance-to-accent duotone ramp, never
-         * a plain color filter: setColorFilter(accent) is SRC_ATOP,
-         * which replaces the RGB of every opaque pixel, so modern
-         * adaptive icons all became identical solid accent blocks
-         * in every non-gold look.
+         * Detailed tile, recognizable glyph: the app icon itself
+         * is mapped onto a black-to-accent duotone ramp (never a
+         * plain SRC_ATOP color filter, which turned adaptive
+         * icons into identical solid blocks), then framed by a
+         * gradient tile with a glow stroke, a top shine and an
+         * inner bottom shadow. Each look recolors tile, stroke,
+         * shine and label together.
          */
         fun styleIcon(
             icon: ImageView,
@@ -115,30 +116,96 @@ class AppAdapter(
         ) {
             val density = icon.resources.displayMetrics.density
             val accent = Color.parseColor(look.accentHex)
+            val accent2 = Color.parseColor(look.accent2Hex)
             icon.colorFilter = ColorMatrixColorFilter(duotoneMatrix(accent))
-            icon.background = when {
-                look.id == "gold" -> GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = 12f * density
-                    setColor(Color.BLACK)
-                    setStroke((1f * density).toInt().coerceAtLeast(1), accent)
-                }
-                look.iconStyle == ThemeRotation.IconStyle.ROUND ->
-                    tileBackground(12f * density)
-                look.iconStyle == ThemeRotation.IconStyle.SQUARE ->
-                    tileBackground(0f)
-                else -> null // OUTLINE / FILLED: no tile
+            // Shape from the look; an applied icon hint/suggestion
+            // reshapes the tile, the look still owns the colors.
+            var cornerDp = when (look.iconStyle) {
+                ThemeRotation.IconStyle.ROUND -> 14f
+                ThemeRotation.IconStyle.SQUARE -> 4f
+                ThemeRotation.IconStyle.FILLED -> 10f
+                ThemeRotation.IconStyle.OUTLINE -> 14f
             }
-            // An applied icon hint/suggestion shapes the tile; the
-            // look still owns the colors. Null changes nothing.
+            var outlineOnly = look.iconStyle == ThemeRotation.IconStyle.OUTLINE
             when (iconName) {
-                "Round Icons" -> icon.background = tileBackground(12f * density)
-                "Square Icons" -> icon.background = tileBackground(0f)
-                "Outline Icons" -> icon.background = null
+                "Round Icons" -> { cornerDp = 14f; outlineOnly = false }
+                "Square Icons" -> { cornerDp = 4f; outlineOnly = false }
+                "Outline Icons" -> outlineOnly = true
             }
-            // Clip the icon itself to the tile shape; a background
+            val radius = cornerDp * density
+            icon.background = tileBackground(look, accent, accent2, radius, density, outlineOnly)
+            icon.foreground = shineOverlay(radius)
+            // Clip glyph + shine to the tile shape; a background
             // alone sits behind the opaque icon and never shows.
-            icon.clipToOutline = icon.background != null
+            icon.clipToOutline = true
+        }
+
+        /** Label color for a look: accent lifted toward white. */
+        fun labelColor(look: ThemeRotation.LookTheme): Int {
+            val accent = Color.parseColor(look.accentHex)
+            return Color.rgb(
+                (Color.red(accent) + (255 - Color.red(accent)) * 0.35f).toInt(),
+                (Color.green(accent) + (255 - Color.green(accent)) * 0.35f).toInt(),
+                (Color.blue(accent) + (255 - Color.blue(accent)) * 0.35f).toInt()
+            )
+        }
+
+        private fun tileBackground(
+            look: ThemeRotation.LookTheme,
+            accent: Int,
+            accent2: Int,
+            radiusPx: Float,
+            density: Float,
+            outlineOnly: Boolean
+        ): GradientDrawable {
+            val darkAccent = Color.rgb(
+                (Color.red(accent) * 0.22f).toInt(),
+                (Color.green(accent) * 0.22f).toInt(),
+                (Color.blue(accent) * 0.22f).toInt()
+            )
+            val top = when {
+                look.id == "gold" -> Color.parseColor("#1A1200")
+                outlineOnly -> Color.argb(60, 0, 0, 0)
+                else -> darkAccent
+            }
+            val bottom = if (outlineOnly) Color.TRANSPARENT else Color.BLACK
+            return GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(top, bottom)
+            ).apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = radiusPx
+                // Glow edge: secondary accent outside, brighter
+                // than the duotone glyph so tiles read as lit.
+                setStroke(
+                    (1.2f * density).toInt().coerceAtLeast(1),
+                    Color.argb(
+                        if (outlineOnly) 230 else 200,
+                        Color.red(accent2), Color.green(accent2), Color.blue(accent2)
+                    )
+                )
+            }
+        }
+
+        /** Top shine + inner bottom shadow, drawn over the glyph. */
+        private fun shineOverlay(radiusPx: Float): LayerDrawable {
+            val shine = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(
+                    Color.argb(64, 255, 255, 255),
+                    Color.TRANSPARENT,
+                    Color.TRANSPARENT
+                )
+            ).apply { cornerRadius = radiusPx }
+            val shadow = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(
+                    Color.TRANSPARENT,
+                    Color.TRANSPARENT,
+                    Color.argb(110, 0, 0, 0)
+                )
+            ).apply { cornerRadius = radiusPx }
+            return LayerDrawable(arrayOf(shine, shadow))
         }
 
         /** Black-to-[accent] ramp keyed on icon luminance. */
@@ -157,11 +224,5 @@ class AppAdapter(
             )
         }
 
-        private fun tileBackground(cornerRadiusPx: Float): GradientDrawable =
-            GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = cornerRadiusPx
-                setColor(Color.parseColor("#161616"))
-            }
     }
 }

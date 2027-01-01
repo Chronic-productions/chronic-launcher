@@ -40,6 +40,7 @@ class SettingsActivity : AppCompatActivity() {
         store = CompanionStore(this)
 
         refreshShop()
+        refreshCollection()
         setupRotationControls()
         setupBackgroundControls()
         setupLookControls()
@@ -109,20 +110,35 @@ class SettingsActivity : AppCompatActivity() {
         // A stage crossed here still pays its evolution bonus, and
         // the balance/upgrades header never goes stale after an earn.
         val bonus = store.reconcileEvolutionBonus()
+        // Drop roll: evolution guarantees, level-up rolls (guarded
+        // once per level in the store).
+        val drop = when {
+            bonus > 0 -> store.rollForDrop(DropLooks.Trigger.EVOLUTION)
+            store.level() > levelBefore -> store.rollForDrop(DropLooks.Trigger.LEVEL_UP)
+            else -> null
+        }
+        val droppedSeries = drop?.series
+        val dropText = when {
+            droppedSeries != null ->
+                " ✦ New look dropped: ${droppedSeries.name} (${droppedSeries.rarity.label})!" +
+                    " Equip it in Look collection below."
+            drop != null -> " Drop roll hit — collection complete, +${drop.bonusSp} SP instead."
+            else -> ""
+        }
         refreshShop()
         // A stage crossed here unlocks its avatar button at once,
         // not only after leaving and re-entering Settings.
         refreshAvatars()
         return when {
             bonus > 0 ->
-                "$feedback Evolved into ${store.stage().name}! (+$bonus SP bonus)"
+                "$feedback Evolved into ${store.stage().name}! (+$bonus SP bonus)$dropText"
             // Level-ups/perks earned here used to be silent.
             store.level() > levelBefore -> {
                 val perk = Companion.PERKS.firstOrNull { it.level == store.level() }
                 val perkText = if (perk != null) " Perk unlocked: ${perk.name}." else ""
-                "$feedback Level up! Level ${store.level()}.$perkText"
+                "$feedback Level up! Level ${store.level()}.$perkText$dropText"
             }
-            else -> feedback
+            else -> feedback + dropText
         }
     }
 
@@ -158,6 +174,7 @@ class SettingsActivity : AppCompatActivity() {
         // Refresh everything an earn/change elsewhere may have
         // moved, so this screen never shows stale state.
         refreshShop()
+        refreshCollection()
         refreshFolders()
         refreshAvatars()
         pendingUpdateResult?.let { pendingUpdateResult = null; showUpdateResult(it) }
@@ -373,14 +390,17 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
-    /** Icon look picker: gold/black default plus the other looks. */
+    /** Icon look picker: starter looks plus owned drop series. */
     private fun setupLookControls() {
         findViewById<Button>(R.id.pickLookButton).setOnClickListener {
-            val looks = ThemeRotation.LOOKS
+            val looks = store.ownedLooks()
             AlertDialog.Builder(this)
                 .setTitle("Icon look")
                 .setItems(
-                    looks.map { "${it.name} — ${it.description}" }.toTypedArray()
+                    looks.map {
+                        val rarity = it.rarityLabel?.let { r -> " ($r)" } ?: ""
+                        "${it.name}$rarity — ${it.description}"
+                    }.toTypedArray()
                 ) { _, which ->
                     val changed = store.currentLookId != looks[which].id
                     // Only on a real change: re-picking the current
@@ -392,10 +412,78 @@ class SettingsActivity : AppCompatActivity() {
                                 earnCustomization("look:${looks[which].id}") else "",
                         Toast.LENGTH_SHORT
                     ).show()
+                    if (changed) refreshCollection()
                     refreshShop()
                 }
                 .setNegativeButton("Cancel", null)
                 .show()
+        }
+    }
+
+    /**
+     * Look collection: all 40 drop series. Owned ones tap to
+     * equip; locked ones show as ??? with their rarity. Starter
+     * looks are always owned and live in the picker above.
+     */
+    private fun refreshCollection() {
+        val owned = store.ownedDropLookIds()
+        findViewById<TextView>(R.id.collectionStatus).text =
+            "${owned.size} of ${DropLooks.ALL.size} drop looks collected. " +
+                "New looks drop randomly at daily check-in and level-ups, " +
+                "and always on evolution. Tap an owned look to equip it."
+        val container = findViewById<LinearLayout>(R.id.collectionContainer)
+        container.removeAllViews()
+        for (series in DropLooks.ALL) {
+            val isOwned = series.id in owned
+            val equipped = store.currentLookId == series.id
+            val button = Button(this).apply {
+                text = if (isOwned) {
+                    "● ${series.name} — ${series.rarity.label}" +
+                        if (equipped) " · equipped" else ""
+                } else {
+                    "◆ ??? — ${series.rarity.label}"
+                }
+                // Rarity/accent color on the dot only, name readable.
+                val label = text.toString()
+                text = SpannableString(label).apply {
+                    setSpan(
+                        ForegroundColorSpan(
+                            Color.parseColor(
+                                if (isOwned) series.accentHex
+                                else series.rarity.colorHex
+                            )
+                        ),
+                        0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                }
+                setTextColor(getColor(R.color.text_primary))
+                setOnClickListener {
+                    if (!isOwned) {
+                        Toast.makeText(
+                            this@SettingsActivity,
+                            "Locked ${series.rarity.label} look — it drops randomly " +
+                                "at check-in, level-ups, and evolutions",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } else if (!equipped) {
+                        store.setLook(series.id)
+                        val requested = Companion.customizationSp(store.level())
+                        val awarded = store.awardDropEquipOnce(series.id)
+                        val feedback = when {
+                            awarded == null -> ""
+                            else -> " " + store.awardFeedback(requested, awarded)
+                        }
+                        Toast.makeText(
+                            this@SettingsActivity,
+                            "Look equipped: ${series.name}$feedback",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        refreshShop()
+                        refreshCollection()
+                    }
+                }
+            }
+            container.addView(button)
         }
     }
 
