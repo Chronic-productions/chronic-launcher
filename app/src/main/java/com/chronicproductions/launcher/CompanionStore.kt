@@ -5,6 +5,10 @@ import android.content.SharedPreferences
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
+// Alias: this class has its own companion object, which would shadow
+// the top-level Companion object inside the class body.
+import com.chronicproductions.launcher.Companion as CompanionLogic
+
 /**
  * Local-only storage for the AI companion.
  * No account, no cloud sync in v1. Everything lives in SharedPreferences.
@@ -60,10 +64,10 @@ class CompanionStore(context: Context) {
     }
 
     /** Current level, 1..99, derived from lifetime SP. */
-    fun level(): Int = Companion.levelFor(lifetimeSp)
+    fun level(): Int = CompanionLogic.levelFor(lifetimeSp)
 
     /** Current evolution stage (Spark, Glow, Flare, Nova, Quasar, Zenith). */
-    fun stage(): Companion.EvolutionStage = Companion.stageFor(lifetimeSp)
+    fun stage(): CompanionLogic.EvolutionStage = CompanionLogic.stageFor(lifetimeSp)
 
     /**
      * Earn SP, respecting the daily cap for the current level
@@ -77,7 +81,7 @@ class CompanionStore(context: Context) {
         } else {
             0
         }
-        val room = (Companion.dailyEarnCap(level()) - earnedToday).coerceAtLeast(0)
+        val room = (CompanionLogic.dailyEarnCap(level()) - earnedToday).coerceAtLeast(0)
         val added = amount.coerceAtMost(room)
         if (added > 0) {
             lifetimeSp += added
@@ -99,7 +103,7 @@ class CompanionStore(context: Context) {
     fun awardEvolutionBonus(stageLevel: Int): Int {
         val lastAwarded = prefs.getInt(KEY_LAST_BONUS_STAGE, 0)
         if (stageLevel <= lastAwarded) return 0
-        val bonus = Companion.evolutionBonus(stageLevel)
+        val bonus = CompanionLogic.evolutionBonus(stageLevel)
         lifetimeSp += bonus
         balanceSp += bonus
         prefs.edit().putInt(KEY_LAST_BONUS_STAGE, stageLevel).apply()
@@ -107,8 +111,8 @@ class CompanionStore(context: Context) {
     }
 
     /** Spend SP on an unlock. Spending never lowers your level. */
-    fun spend(type: Companion.UnlockType, itemId: String): Boolean {
-        val cost = Companion.costOf(type)
+    fun spend(type: CompanionLogic.UnlockType, itemId: String): Boolean {
+        val cost = CompanionLogic.costOf(type)
         if (isUnlocked(itemId) || balanceSp < cost) return false
         balanceSp -= cost
         unlock(itemId)
@@ -120,7 +124,7 @@ class CompanionStore(context: Context) {
      * Fails if the level is not reached yet, it is already owned,
      * or the balance is short. Spending never lowers your level.
      */
-    fun spendUpgrade(upgrade: Companion.CompanionUpgrade): Boolean {
+    fun spendUpgrade(upgrade: CompanionLogic.CompanionUpgrade): Boolean {
         if (level() < upgrade.requiredLevel) return false
         if (isUnlocked(upgrade.id) || balanceSp < upgrade.costSp) return false
         balanceSp -= upgrade.costSp
@@ -145,9 +149,9 @@ class CompanionStore(context: Context) {
         }
         prefs.edit().putString(KEY_LAST_CHECKIN, todayStr).apply()
         val level = level()
-        var earned = earn(Companion.checkInSp(level), todayStr)
-        if (streakDays % Companion.STREAK_BONUS_DAYS == 0) {
-            earned += earn(Companion.streakBonusSp(level), todayStr)
+        var earned = earn(CompanionLogic.checkInSp(level), todayStr)
+        if (streakDays % CompanionLogic.STREAK_BONUS_DAYS == 0) {
+            earned += earn(CompanionLogic.streakBonusSp(level), todayStr)
         }
         return earned
     }
@@ -166,7 +170,7 @@ class CompanionStore(context: Context) {
     }
 
     fun canShowHint(today: String = LocalDate.now().toString()): Boolean =
-        hintsShownToday(today) < Companion.maxHintsPerDay(level())
+        hintsShownToday(today) < CompanionLogic.maxHintsPerDay(level())
 
     fun markHintShown(today: String = LocalDate.now().toString()) {
         prefs.edit()
