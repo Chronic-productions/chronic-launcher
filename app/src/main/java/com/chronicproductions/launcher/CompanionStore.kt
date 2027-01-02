@@ -172,7 +172,12 @@ class CompanionStore(context: Context) {
     /** True if [key] already earned its once-today award. */
     fun hasEarnedToday(key: String): Boolean {
         val today = LocalDate.now().toString()
-        if (prefs.getString(KEY_AWARDED_DATE, null) != today) return false
+        val awardedDate = prefs.getString(KEY_AWARDED_DATE, null)
+        // Future record (clock moved back): earnOnceToday treats
+        // it as already earned, so say so here too — the folder
+        // button used to promise +15 for a +0 award.
+        if (awardedDate != null && awardedDate > today) return true
+        if (awardedDate != today) return false
         return key in (prefs.getStringSet(KEY_AWARDED_KEYS, emptySet())
             ?: emptySet())
     }
@@ -507,15 +512,18 @@ class CompanionStore(context: Context) {
     private fun rollForDropAt(
         trigger: DropLooks.Trigger,
         forLevel: Int,
-        random: kotlin.random.Random = kotlin.random.Random.Default
+        random: kotlin.random.Random = kotlin.random.Random.Default,
+        advanceGuard: Boolean = true
     ): DropOutcome? {
         val guard = prefs.getInt(KEY_LAST_DROP_LEVEL, 0)
         if (trigger == DropLooks.Trigger.LEVEL_UP && guard >= forLevel) {
             return null
         }
-        prefs.edit()
-            .putInt(KEY_LAST_DROP_LEVEL, maxOf(guard, forLevel))
-            .apply()
+        if (advanceGuard) {
+            prefs.edit()
+                .putInt(KEY_LAST_DROP_LEVEL, maxOf(guard, forLevel))
+                .apply()
+        }
         return rollDropOutcome(trigger, random)
     }
 
@@ -595,8 +603,15 @@ class CompanionStore(context: Context) {
             // A stage paid retroactively (already passed before
             // this earn) still gets its guaranteed roll.
             for (stageLevel in evolutionLevels.filter { it <= processedLevel }) {
-                rollForDropAt(DropLooks.Trigger.EVOLUTION, stageLevel)
-                    ?.let { drops.add(it) }
+                // advanceGuard=false: a retroactive stage below
+                // the current level must not move the guard into
+                // 1 until levelBefore, or the next reconcile
+                // invents a backlog of level-up rolls for levels
+                // crossed long ago.
+                rollForDropAt(
+                    DropLooks.Trigger.EVOLUTION, stageLevel,
+                    advanceGuard = false
+                )?.let { drops.add(it) }
             }
             val currentLevel = level()
             var rolledLevel = false
@@ -726,11 +741,26 @@ class CompanionStore(context: Context) {
         // ever accumulate — topApps froze to old habits forever.
         // Morning keeps its own pool for the same reason (the
         // real morning app must not be erased by all-day apps).
-        val trimmed = apps.entries.sortedByDescending { it.value }.take(50)
-            .associate { it.key to it.value }
-        val morningTrimmed = morning.entries
-            .sortedByDescending { it.value }.take(50)
-            .associate { it.key to it.value }
+        // Always retain the just-launched app through the trim:
+        // with 50 incumbents at count >=1, a new app entered at
+        // count 1, ranked last on the stable sort, and was
+        // trimmed on every launch — it could never accumulate
+        // no matter how often JP opened it.
+        fun trimPool(map: Map<String, Int>): Map<String, Int> {
+            val sorted = map.entries.sortedByDescending { it.value }
+            val kept = sorted.take(50).toMutableList()
+            if (kept.none { it.key == packageName }) {
+                map[packageName]?.let { count ->
+                    if (kept.size >= 50) kept.removeAt(kept.lastIndex)
+                    kept.add(
+                        java.util.AbstractMap.SimpleEntry(packageName, count)
+                    )
+                }
+            }
+            return kept.associate { it.key to it.value }
+        }
+        val trimmed = trimPool(apps)
+        val morningTrimmed = trimPool(morning)
         prefs.edit()
             .putInt(KEY_USAGE_LAUNCHES_SINCE_DECAY, launchesSinceDecay)
             .putString(KEY_USAGE_APPS, encodeCountMap(trimmed))
@@ -797,6 +827,10 @@ class CompanionStore(context: Context) {
     /** Recorded morning launches (6am-noon) for one app. */
     fun morningLaunchCount(packageName: String): Int =
         parseCountMap(prefs.getString(KEY_USAGE_MORNING, null))[packageName] ?: 0
+
+    /** Recorded launches (all day) for one app. */
+    fun launchCount(packageName: String): Int =
+        parseCountMap(prefs.getString(KEY_USAGE_APPS, null))[packageName] ?: 0
 
     /** "morning", "afternoon", "evening" or "night" — whichever has the most launches. */
     fun busiestTimeOfDay(): String? {

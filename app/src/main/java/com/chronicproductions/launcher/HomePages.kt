@@ -36,6 +36,7 @@ object HomePages {
             .replace(Regex("\\s+"), " ")
             .trim()
             .take(40)
+            .trim()
 
     private fun isValidItem(item: String): Boolean {
         val value = when {

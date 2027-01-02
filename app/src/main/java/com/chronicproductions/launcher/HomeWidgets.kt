@@ -94,15 +94,29 @@ object HomeWidgets {
         return placements
     }
 
-    /** True if [candidate] fits on its page alongside [existing]. */
+    /**
+     * True if [candidate] fits on its page alongside [existing].
+     * The home/legacy pages also carry the companion panel
+     * (~239dp) above the grid, so their height cap is lower:
+     * 6 cells of widgets there squeezed the folders grid to
+     * ~0dp and clipped the bottom widget. decode() keeps the
+     * 6-cell cap so existing over-cap placements are not
+     * dropped/leaked; they just cannot grow until shrunk.
+     */
     fun fits(existing: List<Placement>, candidate: Placement): Boolean {
         val onPage = existing.filter {
             it.pageKey == candidate.pageKey &&
                 it.appWidgetId != candidate.appWidgetId
         }
         if (onPage.size >= MAX_PER_PAGE) return false
-        return onPage.sumOf { it.heightCells } + candidate.heightCells <=
+        val cap = if (candidate.pageKey == HomePages.KEY_HOME ||
+            candidate.pageKey == HomePages.KEY_LEGACY
+        ) {
+            3
+        } else {
             MAX_HEIGHT_CELLS_PER_PAGE
+        }
+        return onPage.sumOf { it.heightCells } + candidate.heightCells <= cap
     }
 
     /** Standard launcher cell size: 70dp per cell minus 30dp. */

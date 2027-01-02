@@ -186,7 +186,12 @@ object Suggestions {
             listOfNotNull(morning)).distinctBy { it.first }
         val pick = candidates.firstOrNull { (pkg, _) ->
             (installedPackages == null || pkg in installedPackages) &&
-                pkg !in dockPackages && !store.isDockPinned(pkg)
+                pkg !in dockPackages && !store.isDockPinned(pkg) &&
+                // A habit floor: one recorded launch ever (level
+                // reachable by customization alone) used to earn
+                // "You open X most often".
+                (store.launchCount(pkg) >= 3 ||
+                    store.morningLaunchCount(pkg) >= 3)
         } ?: return null
         val (pkg, label) = pick
         // "Most mornings" needs a habit behind it: below 3

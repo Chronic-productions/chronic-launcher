@@ -11,6 +11,7 @@ import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.util.AttributeSet
+import android.util.LruCache
 import android.view.View
 import kotlin.math.cos
 import kotlin.math.sin
@@ -85,7 +86,15 @@ class CompanionAvatarView @JvmOverloads constructor(
     }
 
     companion object {
-        private val bitmapCache = mutableMapOf<String, Bitmap>()
+        // Byte-capped, not count-capped: 24 customize previews
+        // at 180dp held ~21-28MB in this static cache in the
+        // resident home process, and clear-all eviction also
+        // dropped the panel bitmap. LRU keeps the panel warm.
+        private val bitmapCache =
+            object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
+                override fun sizeOf(key: String, value: Bitmap): Int =
+                    value.byteCount
+            }
 
         private fun cachedBitmap(
             stageName: String,
@@ -94,11 +103,10 @@ class CompanionAvatarView @JvmOverloads constructor(
             size: Int
         ): Bitmap {
             val key = "$stageName|${custom.encode()}|$accent2Hex|$size"
-            bitmapCache[key]?.let { return it }
-            if (bitmapCache.size >= 24) bitmapCache.clear()
+            bitmapCache.get(key)?.let { return it }
             val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
             drawAvatar(Canvas(bitmap), size.toFloat(), stageName, custom, accent2Hex)
-            bitmapCache[key] = bitmap
+            bitmapCache.put(key, bitmap)
             return bitmap
         }
 

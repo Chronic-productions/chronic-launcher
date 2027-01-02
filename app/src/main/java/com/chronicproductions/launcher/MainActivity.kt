@@ -292,7 +292,17 @@ class MainActivity : AppCompatActivity() {
                 // while that dialog is still current; when it
                 // dismisses, show the drop now instead of waiting
                 // for the next resume/refresh.
-                if (dialogStack.isEmpty()) showNextDrop()
+                if (dialogStack.isEmpty()) {
+                    showNextDrop()
+                    // An update prompt deferred behind a dialog
+                    // shows once the stack (and any drop) clears.
+                    if (currentDialog == null) {
+                        pendingUpdate?.let {
+                            pendingUpdate = null
+                            showUpdatePrompt(it)
+                        }
+                    }
+                }
             }
         }
     }
@@ -350,6 +360,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showUpdatePrompt(update: UpdateChecker.Update) {
+        // One dialog at a time: defer behind a drop/folder
+        // dialog instead of stacking over it (the dismiss
+        // listener flushes pendingUpdate when the stack empties).
+        if (currentDialog != null) {
+            pendingUpdate = update
+            return
+        }
         if (updatePromptedOn == LocalDate.now().toString()) return
         // A pending prompt must not override a "Later" tapped in
         // Settings while this check was in flight.
@@ -1502,7 +1519,12 @@ class MainActivity : AppCompatActivity() {
     private fun applyFolderSuggestion() {
         val (app, folder) = currentFolderSuggestion ?: return
         val requested = Companion.applyHintSp(store.level())
-        if (store.capRemainingToday() < requested) {
+        // If today's move award for this app already paid, this
+        // pays +0 and burns nothing — the cap must not block
+        // the move itself until tomorrow.
+        if (!store.hasEarnedToday("move:${app.activityInfo.packageName}") &&
+            store.capRemainingToday() < requested
+        ) {
             // Applying at the cap would burn this app's one-time
             // suggestion award for +0/partial; leave it for tomorrow.
             Toast.makeText(
