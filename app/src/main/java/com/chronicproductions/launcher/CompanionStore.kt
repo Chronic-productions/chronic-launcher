@@ -130,7 +130,7 @@ class CompanionStore(context: Context) {
 
     /**
      * Earn customization SP once per [key] per day. Keys are
-     * action+subject (e.g. "look", "rename:<folderId>",
+     * action+subject (e.g. "look", "folder-rename",
      * "avatar-custom:<stage>"), never the target value:
      * oscillating between two looks/backgrounds/avatar colors/
      * folder names, moving one app back and forth, or
@@ -153,6 +153,14 @@ class CompanionStore(context: Context) {
             emptySet()
         }
         if (key in awarded) return null
+        // Not enough cap room for the full award: pay nothing and
+        // leave the key unrecorded, so redoing the change tomorrow
+        // (or after a cap-raising level-up) can still earn in full
+        // instead of the key burning on a zero/partial award.
+        if (capRemainingToday() < amount) {
+            capAtLastEarn = dailyCap()
+            return 0
+        }
         val added = earn(amount, today)
         prefs.edit()
             .putString(KEY_AWARDED_DATE, today)
@@ -513,13 +521,26 @@ class CompanionStore(context: Context) {
         }
         val series = DropLooks.rollDrop(ownedDropLookIds(), random)
         if (series == null) {
-            // Collection complete: convert the drop to SP.
-            return DropOutcome(null, earn(50))
+            // Collection complete: convert the drop to SP. Bypasses
+            // the daily cap like the evolution bonus: the roll guard
+            // has already advanced, so a capped conversion would
+            // permanently eat a (possibly guaranteed) drop for +0.
+            return DropOutcome(null, earnBypassingCap(50))
         }
         prefs.edit()
             .putStringSet(KEY_OWNED_DROP_LOOKS, ownedDropLookIds() + series.id)
             .apply()
         return DropOutcome(series, 0)
+    }
+
+    /** Award SP outside the daily cap (one-time/guaranteed awards). */
+    private fun earnBypassingCap(amount: Int): Int {
+        if (amount <= 0) return 0
+        prefs.edit()
+            .putInt(KEY_LIFETIME_SP, lifetimeSp + amount)
+            .putInt(KEY_BALANCE_SP, balanceSp + amount)
+            .apply()
+        return amount
     }
 
     /** Evolution bonus paid + drop outcomes from [reconcileProgress]. */
@@ -606,7 +627,14 @@ class CompanionStore(context: Context) {
         val awarded = prefs.getStringSet(KEY_DROP_EQUIP_AWARDED, emptySet())
             ?: emptySet()
         if (lookId in awarded) return null
-        val added = earn(CompanionLogic.customizationSp(level()))
+        val requested = CompanionLogic.customizationSp(level())
+        // Same cap guard as earnOnceToday: a partial award used to
+        // record the once-ever key and lose the remainder forever.
+        if (capRemainingToday() < requested) {
+            capAtLastEarn = dailyCap()
+            return 0
+        }
+        val added = earn(requested)
         if (added > 0) {
             prefs.edit()
                 .putStringSet(KEY_DROP_EQUIP_AWARDED, awarded + lookId)
@@ -1110,7 +1138,10 @@ class CompanionStore(context: Context) {
                     HomeWidgets.encode(listOf(value))
                 )
             }
-            editor.apply()
+            // commit, not apply: process death right after setting
+            // pending must not lose the only record of the
+            // allocated widget id.
+            editor.commit()
         }
 
     // --- Per-stage companion avatars ---

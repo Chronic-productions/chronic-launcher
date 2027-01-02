@@ -673,7 +673,7 @@ class SettingsActivity : AppCompatActivity() {
                     store.saveFolder(folder.copy(name = name))
                     Toast.makeText(
                         this, "Folder renamed " +
-                            earnCustomization("rename:${folder.id}"),
+                            earnCustomization("folder-rename"),
                         Toast.LENGTH_LONG
                     ).show()
                     dialog.dismiss()
@@ -705,9 +705,8 @@ class SettingsActivity : AppCompatActivity() {
                     store.saveFolder(folder.copy(colorHex = colors[which]))
                     Toast.makeText(
                         this@SettingsActivity,
-                        "Folder color changed " + earnCustomization(
-                            "folder-color:${folder.id}"
-                        ),
+                        "Folder color changed " +
+                            earnCustomization("folder-color"),
                         Toast.LENGTH_LONG
                     ).show()
                 } else {
@@ -939,7 +938,8 @@ class SettingsActivity : AppCompatActivity() {
                 .setTitle("Delete ${page.name}?")
                 .setMessage(
                     "The page goes away. Its apps and folders stay " +
-                        "where they are — only the pins are removed."
+                        "where they are — only the pins are removed. " +
+                        "Widgets on the page are removed too."
                 )
                 .setPositiveButton("Delete") { _, _ ->
                     store.removeCustomPage(page.id)

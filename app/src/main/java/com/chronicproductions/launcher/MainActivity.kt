@@ -145,6 +145,16 @@ class MainActivity : AppCompatActivity() {
         // Stable host id: allocated widget ids are tied to it
         // and must survive updates/restarts.
         appWidgetHost = AppWidgetHost(this, WIDGET_HOST_ID)
+        if (savedInstanceState == null) {
+            // Cold start: no bind/configure result can still be in
+            // flight (a live flow recreates with saved state), so a
+            // persisted pending widget is stale — delete its id
+            // instead of leaking a bound phantom widget.
+            store.pendingWidget?.let {
+                deleteWidgetId(it.appWidgetId)
+                store.pendingWidget = null
+            }
+        }
 
         // A launcher's home screen absorbs Back; the default
         // handling would finish this activity. Dialogs still
@@ -1023,7 +1033,7 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(
                     this,
                     "$label pinned to ${page.name} " +
-                        earnCustomizationOnce("page-pin:$item"),
+                        earnCustomizationOnce("page-pin"),
                     Toast.LENGTH_LONG
                 ).show()
                 announceProgress(lifetimeBefore)
@@ -1086,7 +1096,7 @@ class MainActivity : AppCompatActivity() {
                     if (thenPinItem != null) {
                         store.pinToPage(page.id, thenPinItem)
                         feedback += " " +
-                            earnCustomizationOnce("page-pin:$thenPinItem")
+                            earnCustomizationOnce("page-pin")
                     }
                     Toast.makeText(
                         this,
@@ -1404,7 +1414,7 @@ class MainActivity : AppCompatActivity() {
                     store.saveFolder(folder.copy(name = name))
                     Toast.makeText(
                         this, "Folder renamed " +
-                            earnCustomizationOnce("rename:${folder.id}"),
+                            earnCustomizationOnce("folder-rename"),
                         Toast.LENGTH_LONG
                     ).show()
                     dialog.dismiss()
@@ -1485,16 +1495,40 @@ class MainActivity : AppCompatActivity() {
 
     private fun applyFolderSuggestion() {
         val (app, folder) = currentFolderSuggestion ?: return
+        val requested = Companion.applyHintSp(store.level())
+        if (store.capRemainingToday() < requested) {
+            // Applying at the cap would burn this app's one-time
+            // suggestion award for +0/partial; leave it for tomorrow.
+            Toast.makeText(
+                this,
+                "Daily SP cap reached — this suggestion will " +
+                    "still be here tomorrow",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
         val lifetimeBefore = store.lifetimeSp
         store.assignToFolder(app.activityInfo.packageName, folder.id)
-        val requested = Companion.applyHintSp(store.level())
-        val earned = store.earn(requested)
+        // Shares the manual-move key: a raw earn here let
+        // apply → move elsewhere → remove → re-suggest farm the
+        // cap with no net change, and double-dip the same app.
+        val earned = store.earnOnceToday(
+            "move:${app.activityInfo.packageName}", requested
+        )
         currentFolderSuggestion = null
+        val label = try {
+            app.loadLabel(packageManager).toString()
+        } catch (e: Exception) {
+            app.activityInfo.packageName
+        }
         Toast.makeText(
             this,
-            "${app.loadLabel(packageManager)} → ${folder.name} " +
-                store.awardFeedback(requested, earned),
-            Toast.LENGTH_SHORT
+            "$label → ${folder.name} " + if (earned == null) {
+                "+0 SP — already earned for that today"
+            } else {
+                store.awardFeedback(requested, earned)
+            },
+            Toast.LENGTH_LONG
         ).show()
         announceProgress(lifetimeBefore)
         setupAppGrid()
@@ -1956,8 +1990,19 @@ class MainActivity : AppCompatActivity() {
     /** Apply the shown suggestion: earn SP, and make the change it suggested. */
     private fun applyCurrentSuggestion() {
         val suggestion = currentSuggestion ?: return
-        val lifetimeBefore = store.lifetimeSp
         val requested = Companion.applyHintSp(store.level())
+        if (store.capRemainingToday() < requested) {
+            // Applied ids are permanent: applying at the cap would
+            // burn this suggestion's award for +0/partial forever.
+            Toast.makeText(
+                this,
+                "Daily SP cap reached — this suggestion will " +
+                    "still be here tomorrow",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        val lifetimeBefore = store.lifetimeSp
         val earned = store.earn(requested)
         when (val action = suggestion.action) {
             is Suggestions.Action.DockApp -> store.pinToDock(action.packageName)
@@ -1986,9 +2031,19 @@ class MainActivity : AppCompatActivity() {
 
     private fun applyCurrentHint() {
         val hint = currentHint ?: return
+        val requested = Companion.applyHintSp(store.level())
+        if (store.capRemainingToday() < requested) {
+            // Same permanent-applied burn as suggestions: defer.
+            Toast.makeText(
+                this,
+                "Daily SP cap reached — this hint will still " +
+                    "be here tomorrow",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
         // Applying a hint earns SP and records the suggested item as in use.
         val lifetimeBefore = store.lifetimeSp
-        val requested = Companion.applyHintSp(store.level())
         val earned = store.earn(requested)
         when (hint.kind) {
             "font" -> store.currentFont = hint.about
@@ -2039,18 +2094,20 @@ class MainActivity : AppCompatActivity() {
      * Rebuild each page's widget area if its placements changed.
      * Host views are cached by id and re-parented, not recreated.
      * Widgets on a deleted custom page are cleaned up (id
-     * deleted) — but only while pages are on; with pages off,
-     * custom-page widgets stay saved for when pages return.
+     * deleted). Valid keys come from the saved pages, not the
+     * visible ones, so the sweep also runs with pages off (a page
+     * deleted in Settings then still frees its widgets) while
+     * widgets on existing custom pages stay saved for when pages
+     * return.
      */
     private fun refreshWidgets(keys: List<String>) {
         var all = store.widgetPlacements()
-        if (store.homePagesEnabled) {
-            val validKeys = keys.toSet() + HomePages.KEY_LEGACY
-            val orphans = all.filter { it.pageKey !in validKeys }
-            if (orphans.isNotEmpty()) {
-                orphans.forEach { deleteWidgetId(it.appWidgetId) }
-                all = all.filter { it.pageKey in validKeys }
-            }
+        val validKeys = setOf(HomePages.KEY_HOME, HomePages.KEY_LEGACY) +
+            store.customPages().map { it.id }
+        val orphans = all.filter { it.pageKey !in validKeys }
+        if (orphans.isNotEmpty()) {
+            orphans.forEach { deleteWidgetId(it.appWidgetId) }
+            all = all.filter { it.pageKey in validKeys }
         }
         val liveIds = all.map { it.appWidgetId }.toSet()
         widgetViews.keys.retainAll(liveIds)
@@ -2062,7 +2119,15 @@ class MainActivity : AppCompatActivity() {
                 emptyList()
             }
             val signature = HomeWidgets.encode(placements)
-            if (widgetAreaSignatures[key] == signature) continue
+            // A placement with no cached host view is showing the
+            // unavailable placeholder; rebuild so a provider that
+            // came back (reinstalled/re-enabled) is picked up
+            // instead of the placeholder sticking for days.
+            if (widgetAreaSignatures[key] == signature &&
+                placements.all { it.appWidgetId in widgetViews }
+            ) {
+                continue
+            }
             widgetAreaSignatures[key] = signature
             area.removeAllViews()
             for (placement in placements) {
@@ -2162,7 +2227,7 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) {
             null
         }
-        val view: View = if (info != null &&
+        if (info != null &&
             info.provider.flattenToString() == placement.provider
         ) {
             try {
@@ -2171,15 +2236,15 @@ class MainActivity : AppCompatActivity() {
                 )
                 hostView.setAppWidget(placement.appWidgetId, info)
                 updateWidgetSize(hostView, placement)
-                hostView
+                // Only real host views are cached; caching the
+                // placeholder made it permanent (see refreshWidgets).
+                widgetViews[placement.appWidgetId] = hostView
+                return hostView
             } catch (e: Exception) {
-                widgetPlaceholder(placement)
+                // Fall through to the placeholder.
             }
-        } else {
-            widgetPlaceholder(placement)
         }
-        widgetViews[placement.appWidgetId] = view
-        return view
+        return widgetPlaceholder(placement)
     }
 
     private fun widgetPlaceholder(
@@ -2243,8 +2308,12 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) {
             null
         }
-        return info?.loadLabel(packageManager)
-            ?: placement.provider.substringBefore('/')
+        // loadLabel throws if the provider vanished mid-call.
+        return try {
+            info?.loadLabel(packageManager)
+        } catch (e: Exception) {
+            null
+        } ?: placement.provider.substringBefore('/')
     }
 
     private fun confirmRemoveWidget(
@@ -2391,7 +2460,12 @@ class MainActivity : AppCompatActivity() {
             } catch (e: Exception) {
                 info.provider.packageName
             }
-            Triple(appLabel, info.loadLabel(packageManager), info)
+            val widgetLabel = try {
+                info.loadLabel(packageManager)
+            } catch (e: Exception) {
+                appLabel
+            }
+            Triple(appLabel, widgetLabel, info)
         }.sortedWith(
             compareBy(
                 { it.first.lowercase() }, { it.second.lowercase() }
@@ -2581,7 +2655,7 @@ class MainActivity : AppCompatActivity() {
         Toast.makeText(
             this,
             "$label widget added " +
-                earnCustomizationOnce("widget-add:${pending.provider}"),
+                earnCustomizationOnce("widget-add"),
             Toast.LENGTH_LONG
         ).show()
         announceProgress(lifetimeBefore)
