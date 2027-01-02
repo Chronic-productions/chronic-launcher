@@ -87,11 +87,12 @@ class MainActivity : AppCompatActivity() {
     private var isResumedNow: Boolean = false
     private var updateCheckInFlight: Boolean = false
     private var pendingUpdate: UpdateChecker.Update? = null
-    // Date the update prompt last showed in this process. "Later"
-    // snoozes for the day, not forever: this activity is resident
-    // for days, so a once-ever flag meant no re-prompt next day
-    // and no offer of a newer release either.
-    private var updatePromptedOn: String? = null
+    // Tag of the update prompt last shown in this process.
+    // "Later" snoozes that release for the day (UpdateChecker
+    // persists it), but a newer release still prompts: this
+    // activity is resident for days, so a once-ever flag meant
+    // no re-prompt next day and no offer of a newer release.
+    private var updatePromptedTag: String? = null
     // Stack of open dialogs, top last. Dialogs can stack (folder
     // dialog, then its app-options dialog on top); tracking only
     // the newest orphaned the one underneath, so Home/destroy
@@ -198,7 +199,12 @@ class MainActivity : AppCompatActivity() {
             // the streak/top app changes.
             currentSuggestion?.let {
                 store.markSuggestionShown(it.id)
-                if (it.action !is Suggestions.Action.None) {
+                // Recap is dismissible too (its text only changes
+                // when the top app does); streak stays exempt
+                // because its text changes as the streak grows.
+                if (it.action !is Suggestions.Action.None ||
+                    it.kind == "recap"
+                ) {
                     store.recordSuggestionDismissed(it.id)
                 }
             }
@@ -341,13 +347,17 @@ class MainActivity : AppCompatActivity() {
     /** Once-a-day update check; prompts only when a newer release exists. */
     private fun checkForUpdate() {
         if (updateCheckInFlight) return
-        if (updatePromptedOn == LocalDate.now().toString()) return
-        // "Later" in Settings snoozes today too, not just here.
-        if (UpdateChecker.promptedToday(this)) return
+        // No early snooze return: which release is snoozed is
+        // only known after the check, and a newer release than
+        // the snoozed one must still prompt. The check itself
+        // is throttled (once a day / 30-min retry).
         updateCheckInFlight = true
         UpdateChecker.check(this, force = false) { result ->
             updateCheckInFlight = false
             val update = result.update ?: return@check
+            if (UpdateChecker.promptedToday(this, update.tag)) {
+                return@check
+            }
             if (isFinishing || isDestroyed) return@check
             if (isResumedNow) {
                 showUpdatePrompt(update)
@@ -367,13 +377,15 @@ class MainActivity : AppCompatActivity() {
             pendingUpdate = update
             return
         }
-        if (updatePromptedOn == LocalDate.now().toString()) return
+        if (updatePromptedTag == update.tag &&
+            UpdateChecker.promptedToday(this, update.tag)
+        ) return
         // A pending prompt must not override a "Later" tapped in
         // Settings while this check was in flight.
-        if (UpdateChecker.promptedToday(this)) return
+        if (UpdateChecker.promptedToday(this, update.tag)) return
         if (isFinishing || isDestroyed) return
-        updatePromptedOn = LocalDate.now().toString()
-        UpdateChecker.markPrompted(this)
+        updatePromptedTag = update.tag
+        UpdateChecker.markPrompted(this, update.tag)
         AlertDialog.Builder(this)
             .setTitle("Update available")
             .setMessage(
@@ -1275,9 +1287,16 @@ class MainActivity : AppCompatActivity() {
     /** Open a colored folder: its apps in a grid, tap to launch. */
     private fun showFolderDialog(folder: Folders.Folder, apps: List<ResolveInfo>) {
         if (apps.isEmpty()) {
+            // In pages mode loose apps are not on the Folders
+            // page, so name where to long-press one.
+            val where = if (store.homePagesEnabled) {
+                "long-press an app on the All apps page to move it here"
+            } else {
+                "long-press an app to move it here"
+            }
             Toast.makeText(
                 this,
-                "${folder.name} is empty — long-press an app to move it here",
+                "${folder.name} is empty — $where",
                 Toast.LENGTH_SHORT
             ).show()
             return
@@ -1951,6 +1970,11 @@ class MainActivity : AppCompatActivity() {
                 // to apply, so only the dismiss button shows.
                 applyHintButton.visibility =
                     if (suggestion.action is Suggestions.Action.None) View.GONE else View.VISIBLE
+                // Dismissing is permanent, so say so; only the
+                // info-only streak is a plain "Not now".
+                dismissHintButton.text =
+                    if (suggestion.kind == "streak") "Not now"
+                    else "Don't suggest again"
                 dismissHintButton.visibility = View.VISIBLE
                 return
             }
@@ -1963,14 +1987,22 @@ class MainActivity : AppCompatActivity() {
         var folderSuggestion = nextFolderSuggestion()
         if (folderSuggestion != null) {
             val shown = store.folderSuggestionShown()
+            val yielded = store.folderSuggestionYielded()
             val pkg = folderSuggestion.first.activityInfo.packageName
-            if (shown != null && shown.second == pkg &&
-                shown.first < LocalDate.now().toString()
-            ) {
-                store.clearFolderSuggestionShown()
-                folderSuggestion = null
-            } else {
-                store.markFolderSuggestionShown(pkg)
+            val today = LocalDate.now().toString()
+            when {
+                // Yielded earlier today: stay yielded all day,
+                // not just for one panel refresh.
+                yielded != null && yielded.second == pkg &&
+                    yielded.first == today ->
+                    folderSuggestion = null
+                shown != null && shown.second == pkg &&
+                    shown.first < today -> {
+                    store.clearFolderSuggestionShown()
+                    store.markFolderSuggestionYielded(pkg)
+                    folderSuggestion = null
+                }
+                else -> store.markFolderSuggestionShown(pkg)
             }
         }
         if (folderSuggestion != null) {
@@ -1992,6 +2024,7 @@ class MainActivity : AppCompatActivity() {
                 "Put in ${folder.name} (+${Companion.applyHintSp(level)} SP)"
             }
             applyHintButton.visibility = View.VISIBLE
+            dismissHintButton.text = "Don't suggest again"
             dismissHintButton.visibility = View.VISIBLE
             return
         }
@@ -2036,6 +2069,7 @@ class MainActivity : AppCompatActivity() {
         }
         hintText.text = currentHint!!.text
         applyHintButton.visibility = View.VISIBLE
+        dismissHintButton.text = "Don't suggest again"
         dismissHintButton.visibility = View.VISIBLE
     }
 

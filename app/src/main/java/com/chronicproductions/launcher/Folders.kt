@@ -92,7 +92,7 @@ object Folders {
             "americanexpress", "amex",
             // No bare "snap" ("Snap Camera" is not EBT SNAP).
             "bioLife".lowercase(), "ebt", "ebtedge", "connectebt",
-            "connect ebt", "snap ebt", "benefits"
+            "connect ebt", "snap ebt", "benefits", "fidelity", "schwab"
         ),
         "health" to listOf(
             "health", "fitness", "myfitnesspal", "mychart", "ambetter", "pharmacy",
@@ -115,7 +115,11 @@ object Folders {
             // (brand variants still match their brand rule first).
             "calendar", "contacts", "phone", "messages", "camera",
             "browser", "downloads", "ipvanish", "dropbox",
-            "acrobat", "adobe acrobat"
+            "acrobat", "adobe acrobat", "adobe scan",
+            // Glued brand labels the generic words miss:
+            // CamScanner is not the word "scanner", AccuWeather
+            // is not the word "weather".
+            "camscanner", "accuweather"
         )
     )
 
@@ -144,10 +148,18 @@ object Folders {
         for ((folderId, needles) in RULES) {
             val hit = needles.any { needle ->
                 when {
-                    // Package fragments ("com.google.") and phrases
-                    // ("google drive") match as substrings.
-                    needle.contains(".") || needle.contains(" ") ->
+                    // Package fragments ("com.google.") match as
+                    // substrings. Phrases ("google drive") must
+                    // match whole consecutive label words: raw
+                    // substring claimed "Display Store" for
+                    // Google ("play store") and "Meta Question"
+                    // for Meta ("meta quest").
+                    needle.contains(".") ->
                         pkg.contains(needle) || name.contains(needle)
+                    needle.contains(" ") -> {
+                        val words = needle.split(" ")
+                        labelWords.windowed(words.size).any { it == words }
+                    }
                     // Single words must match a whole label word or a
                     // whole package segment, so "word" does not claim
                     // Password Manager and "git" does not claim

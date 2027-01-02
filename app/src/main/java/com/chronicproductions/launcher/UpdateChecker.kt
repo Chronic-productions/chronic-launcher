@@ -56,10 +56,17 @@ object UpdateChecker {
      * counts, matching check()'s guard, instead of re-prompting
      * every launch until the real date catches up.
      */
-    fun promptedToday(context: Context): Boolean {
+    fun promptedToday(context: Context, tag: String? = null): Boolean {
         val prompted = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(KEY_PROMPTED_DATE, null)
-        return prompted != null && prompted >= LocalDate.now().toString()
+            .getString(KEY_PROMPTED_DATE, null) ?: return false
+        // Stored as "date|tag" (older builds stored the date only).
+        // Snoozing is per release: prompting the older release
+        // while a newer one's APK was still attaching used to
+        // snooze the newer one for the whole day too.
+        val parts = prompted.split("|", limit = 2)
+        if (parts[0] < LocalDate.now().toString()) return false
+        if (tag == null || parts.size < 2) return true
+        return !isNewer(tag, parts[1])
     }
 
     /**
@@ -67,9 +74,11 @@ object UpdateChecker {
      * "Later" in Settings does not re-prompt seconds later on
      * the home screen (and vice versa).
      */
-    fun markPrompted(context: Context) {
+    fun markPrompted(context: Context, tag: String? = null) {
+        val value = LocalDate.now().toString() +
+            if (tag != null) "|$tag" else ""
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putString(KEY_PROMPTED_DATE, LocalDate.now().toString())
+            .edit().putString(KEY_PROMPTED_DATE, value)
             .apply()
     }
 
@@ -176,7 +185,7 @@ object UpdateChecker {
         val body = connection.inputStream.bufferedReader().use { it.readText() }
         val releases = JSONArray(body)
         var best: Update? = null
-        var newerWithoutApk = false
+        var maxNoApkTag: String? = null
         for (i in 0 until releases.length()) {
             val release = releases.getJSONObject(i)
             if (release.optBoolean("draft")) continue
@@ -194,8 +203,12 @@ object UpdateChecker {
                 }
             }
             if (apkUrl == null) {
-                if (best == null || isNewer(tag, best.tag)) {
-                    newerWithoutApk = true
+                // Track the newest no-APK tag and compare at the
+                // end: flagging inline made an older no-APK
+                // release seen before a newer APK release report
+                // a spurious pending update.
+                if (maxNoApkTag == null || isNewer(tag, maxNoApkTag)) {
+                    maxNoApkTag = tag
                 }
                 continue
             }
@@ -207,7 +220,11 @@ object UpdateChecker {
                 )
             }
         }
-        return best to newerWithoutApk
+        val found = best
+        val pending = maxNoApkTag?.let {
+            found == null || isNewer(it, found.tag)
+        } ?: false
+        return best to pending
     }
 
     /**

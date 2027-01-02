@@ -90,6 +90,32 @@ class AvatarCustomizeActivity : AppCompatActivity() {
         refresh()
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (!::store.isInitialized) return
+        // Returning from Home: a check-in may have unlocked a
+        // stage and auto-rotation may have changed the look
+        // accent. Refresh preview + stage row only, so scroll
+        // and unsaved drafts are untouched.
+        findViewById<CompanionAvatarView>(R.id.customizePreview)
+            .setAvatar(stageName, draft, store.currentLook().accent2Hex)
+        buildStageRow()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        // singleTop: a rapid second stage tap in Settings lands
+        // here; without this it opened the first stage tapped.
+        val requested = intent.getStringExtra(EXTRA_STAGE)
+        val stage = com.chronicproductions.launcher.Companion.STAGES
+            .firstOrNull { it.name == requested && store.level() >= it.level }
+        if (stage != null && stage.name != stageName) {
+            stageName = stage.name
+            refresh()
+        }
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(STATE_STAGE, stageName)

@@ -214,7 +214,9 @@ class SettingsActivity : AppCompatActivity() {
             // dialog a second time. The status line still
             // updates via showUpdateResult's non-dialog paths —
             // for an update result, just refresh the status.
-            if (it.update != null && UpdateChecker.promptedToday(this)) {
+            if (it.update != null &&
+                UpdateChecker.promptedToday(this, it.update.tag)
+            ) {
                 findViewById<TextView>(R.id.updateStatus).text =
                     "Update available: ${it.update.tag}"
                 findViewById<Button>(R.id.checkUpdatesButton)
@@ -240,17 +242,28 @@ class SettingsActivity : AppCompatActivity() {
         } else if (update == null) {
             status.text = "Version ${UpdateChecker.currentVersion(this)} — up to date"
         } else {
-            status.text = "Update available: ${update.tag}"
+            // A newer release may still be publishing its APK;
+            // this download is the newest ready one, and the
+            // per-tag snooze lets the newer one prompt later.
+            status.text = "Update available: ${update.tag}" +
+                if (result.pending) " (newer one still publishing)"
+                else ""
             // Mark at show time, like the home prompt: tapping
             // Download, Back, or outside used to leave today
             // unmarked, so home re-prompted the same update.
-            UpdateChecker.markPrompted(this)
+            UpdateChecker.markPrompted(this, update.tag)
             AlertDialog.Builder(this)
                 .setTitle("Update available")
                 .setMessage(
                     "Chronic Launcher ${update.tag} is out. Download " +
                         "and install it over this version — your " +
-                        "level and folders stay."
+                        "level and folders stay." +
+                        if (result.pending) {
+                            " A newer update is still publishing; " +
+                                "you'll be offered it when ready."
+                        } else {
+                            ""
+                        }
                 )
                 .setPositiveButton("Download") { _, _ ->
                     if (!UpdateChecker.openDownload(this, update)) {
@@ -424,9 +437,22 @@ class SettingsActivity : AppCompatActivity() {
                     variants.firstOrNull { it.id == id }?.name
                 } ?: "Use my look's background"
             }
+            // While daily rotation is on, mark today's variant
+            // so the picker shows the current state instead of
+            // no marker at all.
+            val todayVariant = if (store.dailyBackgroundEnabled) {
+                DailyBackgrounds.variantForDate().name
+            } else {
+                null
+            }
             val labels = (listOf("Use my look's background") +
                 variants.map { it.name }).map {
-                it + if (it == currentBg) " (current)" else ""
+                when {
+                    it == todayVariant ->
+                        "$it (today — daily rotating)"
+                    it == currentBg -> "$it (current)"
+                    else -> it
+                }
             }
             AlertDialog.Builder(this)
                 .setTitle("Fixed background")

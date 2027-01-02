@@ -184,8 +184,15 @@ object Suggestions {
         }
         val candidates = (listOfNotNull(morningFirst) + store.topApps(10) +
             listOfNotNull(morning)).distinctBy { it.first }
+        // Skip apps whose dock suggestion was already dismissed
+        // or applied: picking the same top app and filtering it
+        // out afterwards blocked every other app from ever being
+        // dock-suggested while it stayed top-ranked.
+        val settled = store.appliedSuggestionIds() +
+            store.dismissedSuggestionIds()
         val pick = candidates.firstOrNull { (pkg, _) ->
-            (installedPackages == null || pkg in installedPackages) &&
+            "dock-$pkg" !in settled &&
+                (installedPackages == null || pkg in installedPackages) &&
                 pkg !in dockPackages && !store.isDockPinned(pkg) &&
                 // A habit floor: one recorded launch ever (level
                 // reachable by customization alone) used to earn
@@ -224,7 +231,13 @@ object Suggestions {
 
     /** Font idea: usage-informed when the phone is used most in the evening. */
     private fun fontSuggestion(store: CompanionStore, level: Int, today: LocalDate): Suggestion? {
-        if (store.busiestTimeOfDay() == "evening" && store.currentFont != "Bold Sans") {
+        // A dismissed/applied font-evening used to waste the
+        // font slot forever; fall through to a static font hint.
+        val eveningSettled = "font-evening" in store.appliedSuggestionIds() ||
+            "font-evening" in store.dismissedSuggestionIds()
+        if (!eveningSettled && store.busiestTimeOfDay() == "evening" &&
+            store.currentFont != "Bold Sans"
+        ) {
             return Suggestion(
                 id = "font-evening",
                 text = "You use your phone a lot in the evening — a bolder font reads easier in dim light.",
@@ -307,8 +320,13 @@ object Suggestions {
         // Top 10, matching what usage tracking keeps: with 5, an
         // uninstalled top app could hide the real recap pick
         // sitting at 6-10.
+        // Skip dismissed recaps (dismissing one used to be
+        // impossible, so it returned every Sunday) and require
+        // a habit floor: one recorded launch is not a recap.
+        val dismissed = store.dismissedSuggestionIds()
         val (pkg, label) = store.topApps(10).firstOrNull { (p, _) ->
-            installedPackages == null || p in installedPackages
+            (installedPackages == null || p in installedPackages) &&
+                "recap-$p" !in dismissed && store.launchCount(p) >= 3
         } ?: return null
         return Suggestion(
             id = "recap-$pkg",

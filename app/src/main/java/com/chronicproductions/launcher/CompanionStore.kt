@@ -1303,6 +1303,27 @@ class CompanionStore(context: Context) {
         prefs.edit().remove(KEY_FOLDER_SUGGESTION_SHOWN).apply()
     }
 
+    /**
+     * Folder suggestion that yielded the panel to a plain hint
+     * today, as "date|package". Clearing the shown marker alone
+     * let the very next panel refresh (every resume) re-mark and
+     * re-show it the same day, so the yield lasted one refresh
+     * instead of the day.
+     */
+    fun folderSuggestionYielded(): Pair<String, String>? {
+        val raw = prefs.getString(KEY_FOLDER_SUGGESTION_YIELDED, null)
+            ?: return null
+        val parts = raw.split("|", limit = 2)
+        return if (parts.size == 2) parts[0] to parts[1] else null
+    }
+
+    fun markFolderSuggestionYielded(packageName: String) {
+        prefs.edit().putString(
+            KEY_FOLDER_SUGGESTION_YIELDED,
+            "${LocalDate.now()}|$packageName"
+        ).apply()
+    }
+
     fun dismissFolderSuggestion(packageName: String) {
         prefs.edit().putStringSet(
             KEY_DISMISSED_FOLDER_SUGGESTIONS,
@@ -1385,6 +1406,8 @@ class CompanionStore(context: Context) {
         private const val KEY_CUSTOM_FOLDERS = "custom_folders"
         private const val KEY_DISMISSED_FOLDER_SUGGESTIONS = "dismissed_folder_suggestions"
         private const val KEY_FOLDER_SUGGESTION_SHOWN = "folder_suggestion_shown"
+        private const val KEY_FOLDER_SUGGESTION_YIELDED =
+            "folder_suggestion_yielded"
         private const val KEY_SUGGESTIONS_ENABLED = "suggestions_enabled"
         private const val KEY_SUGGESTION_FREQUENCY = "suggestion_frequency"
         private const val KEY_USAGE_APPS = "usage_apps"
