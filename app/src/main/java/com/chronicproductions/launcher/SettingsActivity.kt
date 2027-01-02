@@ -45,6 +45,7 @@ class SettingsActivity : AppCompatActivity() {
         setupBackgroundControls()
         setupLookControls()
         refreshFolders()
+        setupPageControls()
         refreshAvatars()
         setupSuggestionControls()
         setupSupportButton()
@@ -200,6 +201,7 @@ class SettingsActivity : AppCompatActivity() {
         refreshShop()
         refreshCollection()
         refreshFolders()
+        refreshPages()
         refreshAvatars()
         pendingUpdateResult?.let { pendingUpdateResult = null; showUpdateResult(it) }
     }
@@ -678,6 +680,240 @@ class SettingsActivity : AppCompatActivity() {
                     ).show()
                     dialog.dismiss()
                     refreshFolders()
+                }
+            }
+        }
+    }
+
+
+    /**
+     * Home pages: swipeable pages on/off, custom page list
+     * (rename/move/delete), add page, and start-page picker.
+     * Page 1 is companion + folders, page 2 is all apps; custom
+     * pages follow. Turning pages off restores the old single
+     * scrolling home — folder/app data is never touched.
+     */
+    private fun setupPageControls() {
+        val pagesSwitch = findViewById<Switch>(R.id.pagesSwitch)
+        pagesSwitch.isChecked = store.homePagesEnabled
+        pagesSwitch.setOnCheckedChangeListener { _, checked ->
+            store.homePagesEnabled = checked
+            refreshPages()
+            refreshShop()
+        }
+        refreshPages()
+    }
+
+    private fun refreshPages() {
+        val custom = store.customPages()
+        val startName = when (store.homeStartPageKey) {
+            HomePages.KEY_HOME -> "Folders"
+            HomePages.KEY_ALL_APPS -> "All apps"
+            else -> custom.firstOrNull { it.id == store.homeStartPageKey }
+                ?.name ?: "Folders"
+        }
+        findViewById<TextView>(R.id.pagesStatus).text = if (
+            store.homePagesEnabled
+        ) {
+            "Swipe between pages: Folders, All apps" +
+                (if (custom.isEmpty()) "" else
+                    ", " + custom.joinToString(", ") { it.name }) +
+                ". Long-press an app or folder to pin it to a page; " +
+                "long-press empty space for page options. " +
+                "Start page: $startName. " +
+                "${2 + custom.size} of ${HomePages.MAX_PAGES} pages."
+        } else {
+            "Pages off — one scrolling home screen with folders " +
+                "and loose apps, like before."
+        }
+        val container = findViewById<LinearLayout>(R.id.pagesContainer)
+        container.removeAllViews()
+        for (page in custom) {
+            val button = Button(this).apply {
+                text = "▦ ${page.name} — ${page.items.size} pinned"
+                setOnClickListener { showPageEditDialog(page) }
+            }
+            container.addView(button)
+        }
+        val addButton = Button(this).apply {
+            text = "+ Add page"
+            isEnabled = custom.size < HomePages.MAX_CUSTOM_PAGES
+            setOnClickListener { showAddPageDialog() }
+        }
+        container.addView(addButton)
+        val startButton = Button(this).apply {
+            text = "Start page: $startName"
+            setOnClickListener { showStartPageDialog() }
+        }
+        container.addView(startButton)
+    }
+
+    private fun showStartPageDialog() {
+        val custom = store.customPages()
+        val keys = listOf(HomePages.KEY_HOME, HomePages.KEY_ALL_APPS) +
+            custom.map { it.id }
+        val labels = listOf("Folders", "All apps") + custom.map { it.name }
+        AlertDialog.Builder(this)
+            .setTitle("Start page")
+            .setItems(labels.mapIndexed { i, label ->
+                label + if (keys[i] == store.homeStartPageKey) {
+                    " (current)"
+                } else {
+                    ""
+                }
+            }.toTypedArray()) { _, which ->
+                store.homeStartPageKey = keys[which]
+                Toast.makeText(
+                    this, "Start page: ${labels[which]}", Toast.LENGTH_SHORT
+                ).show()
+                refreshPages()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun pageNameTaken(name: String, exceptId: String? = null): Boolean =
+        name.equals("Folders", ignoreCase = true) ||
+            name.equals("All apps", ignoreCase = true) ||
+            store.customPages().any {
+                it.id != exceptId && it.name.equals(name, ignoreCase = true)
+            }
+
+    private fun showAddPageDialog() {
+        if (store.customPages().size >= HomePages.MAX_CUSTOM_PAGES) {
+            Toast.makeText(
+                this,
+                "Page limit reached (${HomePages.MAX_PAGES} pages)",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        val input = EditText(this).apply {
+            hint = "Page name"
+            setText("Page ${store.customPages().size + 3}")
+            selectAll()
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("New page")
+            .setView(input)
+            .setPositiveButton("Create", null)
+            .setNegativeButton("Cancel", null)
+            .show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val name = HomePages.cleanName(input.text.toString())
+            when {
+                name.isEmpty() -> Toast.makeText(
+                    this, "Give the page a name first", Toast.LENGTH_SHORT
+                ).show()
+                pageNameTaken(name) -> Toast.makeText(
+                    this, "A page named $name already exists",
+                    Toast.LENGTH_SHORT
+                ).show()
+                else -> {
+                    val page = store.addCustomPage(name)
+                    if (page == null) {
+                        Toast.makeText(
+                            this, "Page limit reached", Toast.LENGTH_SHORT
+                        ).show()
+                    } else {
+                        // Adding a page while pages are off turns
+                        // them on, so the new page is reachable.
+                        if (!store.homePagesEnabled) {
+                            store.homePagesEnabled = true
+                            findViewById<Switch>(R.id.pagesSwitch)
+                                .isChecked = true
+                        }
+                        Toast.makeText(
+                            this,
+                            "Page created: ${page.name} " +
+                                earnCustomization("page-add"),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    dialog.dismiss()
+                    refreshPages()
+                }
+            }
+        }
+    }
+
+    private fun showPageEditDialog(page: HomePages.CustomPage) {
+        val pages = store.customPages()
+        val index = pages.indexOfFirst { it.id == page.id }
+        val options = mutableListOf<Pair<String, () -> Unit>>()
+        options.add("Rename page" to { showRenamePageDialog(page) })
+        if (index > 0) {
+            options.add("Move page left" to { movePage(page, -1) })
+        }
+        if (index in 0 until pages.lastIndex) {
+            options.add("Move page right" to { movePage(page, 1) })
+        }
+        options.add("Delete page" to {
+            AlertDialog.Builder(this)
+                .setTitle("Delete ${page.name}?")
+                .setMessage(
+                    "The page goes away. Its apps and folders stay " +
+                        "where they are — only the pins are removed."
+                )
+                .setPositiveButton("Delete") { _, _ ->
+                    store.removeCustomPage(page.id)
+                    Toast.makeText(
+                        this, "${page.name} deleted", Toast.LENGTH_SHORT
+                    ).show()
+                    refreshPages()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        })
+        AlertDialog.Builder(this)
+            .setTitle(page.name)
+            .setItems(options.map { it.first }.toTypedArray()) { _, which ->
+                options[which].second()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun movePage(page: HomePages.CustomPage, delta: Int) {
+        if (store.moveCustomPage(page.id, delta)) {
+            Toast.makeText(
+                this,
+                "Page moved " + earnCustomization("page-move:${page.id}"),
+                Toast.LENGTH_SHORT
+            ).show()
+            refreshPages()
+        }
+    }
+
+    private fun showRenamePageDialog(page: HomePages.CustomPage) {
+        val input = EditText(this).apply { setText(page.name) }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Rename page")
+            .setView(input)
+            .setPositiveButton("Save", null)
+            .setNegativeButton("Cancel", null)
+            .show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val name = HomePages.cleanName(input.text.toString())
+            when {
+                name == page.name -> dialog.dismiss()
+                name.isEmpty() -> Toast.makeText(
+                    this, "Give the page a name first", Toast.LENGTH_SHORT
+                ).show()
+                pageNameTaken(name, exceptId = page.id) -> Toast.makeText(
+                    this, "A page named $name already exists",
+                    Toast.LENGTH_SHORT
+                ).show()
+                else -> {
+                    store.renameCustomPage(page.id, name)
+                    Toast.makeText(
+                        this,
+                        "Page renamed " +
+                            earnCustomization("page-rename:${page.id}"),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    dialog.dismiss()
+                    refreshPages()
                 }
             }
         }

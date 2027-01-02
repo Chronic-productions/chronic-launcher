@@ -10,8 +10,14 @@ and evolves as you use it. Dark, minimal style throughout.
 
 ## What is in v1
 
-- **Launcher home screen** (`MainActivity`) — app grid (4 columns) and a dock,
-  built from the apps installed on the phone. Tap an app to launch it.
+- **Launcher home screen** (`MainActivity`) — swipeable pages and a dock:
+  page 1 is the companion panel + folders, page 2 is all apps A–Z, and
+  you can add custom pages (7 pages max) with pinned apps/folders
+  (long-press an app/folder → "Add to page…"; long-press empty space or
+  Settings → Home pages to add/rename/move/delete pages and pick a
+  start page). Page dots sit above the dock, Home returns to page 1,
+  and pages can be turned off in Settings for the old single
+  scrolling home. Tap an app to launch it.
 - **AI companion panel** — shows skill points (balance + lifetime), level,
   current evolution stage, progress to the next stage, and today's hint.
 - **Companion logic** (`Companion.kt`, `CompanionStore.kt`) — skill points,

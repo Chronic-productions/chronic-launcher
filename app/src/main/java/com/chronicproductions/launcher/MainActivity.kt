@@ -9,8 +9,15 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.SystemClock
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -21,6 +28,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.PagerSnapHelper
 import androidx.recyclerview.widget.RecyclerView
 import java.time.LocalDate
 
@@ -77,6 +85,21 @@ class MainActivity : AppCompatActivity() {
     // Drop outcomes waiting for their dialog (check-in + level-up
     // can both hit in one resume; show them one at a time).
     private val pendingDrops = mutableListOf<CompanionStore.DropOutcome>()
+    // Swipeable home pages. The companion panel is inflated once
+    // and hosted on page 1 (or the single-scroll home when pages
+    // are off); page containers/grids are cached by page key so
+    // swiping and per-resume refreshes keep scroll positions.
+    private lateinit var panelView: View
+    private lateinit var pager: RecyclerView
+    private lateinit var pagerLayoutManager: LinearLayoutManager
+    private lateinit var pagerSnapHelper: PagerSnapHelper
+    private var pageKeys: List<String> = emptyList()
+    private val pageContainers = mutableMapOf<String, LinearLayout>()
+    private val pageGrids = mutableMapOf<String, RecyclerView>()
+    private val pageTitles = mutableMapOf<String, TextView>()
+    private val pageEmptyHints = mutableMapOf<String, TextView>()
+    private var currentPage: Int = 0
+    private var initialPagePending: Boolean = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -87,12 +110,18 @@ class MainActivity : AppCompatActivity() {
         // handling would finish this activity. Dialogs still
         // dismiss first via their own cancel handling.
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() { /* stay home */ }
+            override fun handleOnBackPressed() {
+                // Back from a later page returns to page 1;
+                // on page 1 it stays home (never finishes).
+                if (currentPage > 0) goToPage(0, smooth = true)
+            }
         })
 
-        hintText = findViewById(R.id.hintText)
-        applyHintButton = findViewById(R.id.applyHintButton)
-        dismissHintButton = findViewById(R.id.dismissHintButton)
+        panelView = layoutInflater.inflate(R.layout.companion_panel, null)
+        hintText = panelView.findViewById(R.id.hintText)
+        applyHintButton = panelView.findViewById(R.id.applyHintButton)
+        dismissHintButton = panelView.findViewById(R.id.dismissHintButton)
+        setupPager()
 
         applyHintButton.setOnClickListener {
             if (!panelActionAllowed()) return@setOnClickListener
@@ -126,7 +155,7 @@ class MainActivity : AppCompatActivity() {
             store.markHintShown()
             showHint()
         }
-        findViewById<CompanionAvatarView>(R.id.companionIcon).setOnClickListener {
+        panelView.findViewById<CompanionAvatarView>(R.id.companionIcon).setOnClickListener {
             if (navActionAllowed(settings = false)) showAvatarStageDialog()
         }
         findViewById<Button>(R.id.settingsButton).setOnClickListener {
@@ -220,8 +249,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        // Home pressed while dialogs were open: clear them all.
+        // Home pressed while dialogs were open: clear them all,
+        // and return to page 1 (companion + folders).
         dismissAllDialogs()
+        if (pageKeys.isNotEmpty()) goToPage(0, smooth = false)
     }
 
     override fun onDestroy() {
@@ -342,6 +373,230 @@ class MainActivity : AppCompatActivity() {
         return apps
     }
 
+    // --- Swipeable home pages ---
+    // Page 1: companion panel + folders. Page 2: all apps A-Z.
+    // Then JP's custom pages with pinned apps/folders. Dock and
+    // page dots stay visible on every page; Home returns to
+    // page 1. Pages off = the old single scrolling home.
+
+    private fun setupPager() {
+        pager = findViewById(R.id.homePager)
+        pagerLayoutManager =
+            LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        pager.layoutManager = pagerLayoutManager
+        pager.itemAnimator = null
+        pager.setHasFixedSize(true)
+        pagerSnapHelper = PagerSnapHelper()
+        pagerSnapHelper.attachToRecyclerView(pager)
+        pager.adapter = PageAdapter({ pageKeys }, pageContainers)
+        pager.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrollStateChanged(
+                recyclerView: RecyclerView, newState: Int
+            ) {
+                if (newState != RecyclerView.SCROLL_STATE_IDLE) return
+                val snap = pagerSnapHelper.findSnapView(pagerLayoutManager)
+                    ?: return
+                val position = pagerLayoutManager.getPosition(snap)
+                if (position != RecyclerView.NO_POSITION &&
+                    position != currentPage
+                ) {
+                    currentPage = position
+                    updatePageDots()
+                }
+            }
+        })
+    }
+
+    // Plain nested class with providers, so it never captures
+    // the activity (page containers are cached by the activity).
+    private class PageAdapter(
+        private val keys: () -> List<String>,
+        private val containers: Map<String, LinearLayout>
+    ) : RecyclerView.Adapter<PageAdapter.PageHolder>() {
+
+        class PageHolder(val frame: FrameLayout) :
+            RecyclerView.ViewHolder(frame)
+
+        override fun onCreateViewHolder(
+            parent: ViewGroup, viewType: Int
+        ): PageHolder {
+            val frame = FrameLayout(parent.context)
+            // One page exactly fills the pager width, so the snap
+            // helper settles page by page like a launcher.
+            val metrics = parent.context.resources.displayMetrics
+            val width = if (parent.width > 0) parent.width else {
+                metrics.widthPixels - (32 * metrics.density).toInt()
+            }
+            frame.layoutParams = RecyclerView.LayoutParams(
+                width, ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            return PageHolder(frame)
+        }
+
+        override fun onBindViewHolder(holder: PageHolder, position: Int) {
+            val key = keys().getOrNull(position) ?: return
+            val container = containers[key] ?: return
+            if (container.parent !== holder.frame) {
+                (container.parent as? ViewGroup)?.removeView(container)
+                holder.frame.removeAllViews()
+                holder.frame.addView(
+                    container,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                )
+            }
+        }
+
+        override fun getItemCount(): Int = keys().size
+    }
+
+    private fun goToPage(index: Int, smooth: Boolean) {
+        if (pageKeys.isEmpty()) return
+        val target = index.coerceIn(0, pageKeys.lastIndex)
+        currentPage = target
+        updatePageDots()
+        if (smooth) {
+            pager.smoothScrollToPosition(target)
+        } else {
+            pager.scrollToPosition(target)
+        }
+    }
+
+    private fun updatePageDots() {
+        val dots = findViewById<TextView>(R.id.pageDots)
+        if (pageKeys.size <= 1) {
+            dots.text = ""
+            return
+        }
+        val accent = Color.parseColor(store.currentLook().accentHex)
+        val text = (0 until pageKeys.size).joinToString(" ") { "●" }
+        dots.text = SpannableString(text).apply {
+            for (i in pageKeys.indices) {
+                setSpan(
+                    ForegroundColorSpan(
+                        if (i == currentPage) accent
+                        else Color.argb(110, 255, 255, 255)
+                    ),
+                    i * 2, i * 2 + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            }
+        }
+    }
+
+    /** Page title for headers/settings: fixed pages by key. */
+    private fun pageTitle(key: String): String = when (key) {
+        HomePages.KEY_HOME -> "Folders"
+        HomePages.KEY_ALL_APPS -> "All apps"
+        HomePages.KEY_LEGACY -> "Home"
+        else -> store.customPages().firstOrNull { it.id == key }?.name
+            ?: "Page"
+    }
+
+    /**
+     * Build (once, then cache) a page's container: optional
+     * companion panel, header, empty hint, and its grid. Cached
+     * containers keep their grid scroll position across refreshes.
+     */
+    private fun pageContainer(key: String): LinearLayout {
+        pageContainers[key]?.let { return it }
+        val density = resources.displayMetrics.density
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+        if (key != HomePages.KEY_LEGACY) {
+            val header = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(
+                    (4 * density).toInt(), (10 * density).toInt(),
+                    0, (2 * density).toInt()
+                )
+            }
+            val title = TextView(this).apply {
+                textSize = 16f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setTextColor(getColor(R.color.text_primary))
+                layoutParams = LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+                )
+            }
+            pageTitles[key] = title
+            header.addView(title)
+            if (key == HomePages.KEY_HOME) {
+                header.addView(Button(this).apply {
+                    text = "+ Page"
+                    setOnClickListener { showAddPageDialog() }
+                })
+            }
+            header.setOnLongClickListener {
+                showPageOptionsDialog(key)
+                true
+            }
+            container.addView(header)
+        }
+        val emptyHint = TextView(this).apply {
+            text = "Nothing pinned here yet — long-press an app or " +
+                "folder and choose \"Add to page…\"."
+            textSize = 14f
+            setTextColor(getColor(R.color.text_secondary))
+            setPadding(
+                (4 * density).toInt(), (16 * density).toInt(),
+                (4 * density).toInt(), 0
+            )
+            visibility = View.GONE
+        }
+        pageEmptyHints[key] = emptyHint
+        container.addView(emptyHint)
+        val grid = RecyclerView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+            )
+            setPadding(0, (6 * density).toInt(), 0, 0)
+            clipToPadding = false
+        }
+        pageGrids[key] = grid
+        container.addView(grid)
+        // Long-press empty space: page options (add/rename/move/
+        // delete). Item long-presses consume their own touches.
+        val pageLongClick = View.OnLongClickListener {
+            if (store.homePagesEnabled) {
+                showPageOptionsDialog(key)
+                true
+            } else {
+                false
+            }
+        }
+        container.setOnLongClickListener(pageLongClick)
+        grid.setOnLongClickListener(pageLongClick)
+        pageContainers[key] = container
+        return container
+    }
+
+    /** The companion panel lives on page 1 (or the legacy home). */
+    private fun hostCompanionPanel() {
+        val hostKey = if (store.homePagesEnabled) {
+            HomePages.KEY_HOME
+        } else {
+            HomePages.KEY_LEGACY
+        }
+        val host = pageContainers[hostKey] ?: return
+        if (panelView.parent === host) return
+        (panelView.parent as? ViewGroup)?.removeView(panelView)
+        host.addView(
+            panelView, 0,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
+    }
+
     private fun setupAppGrid() {
         val apps = loadLaunchableApps()
         appCount = apps.size
@@ -355,24 +610,420 @@ class MainActivity : AppCompatActivity() {
         val loose = apps.filter {
             assignments[it.activityInfo.packageName] !in knownFolderIds
         }
-        val grid = findViewById<RecyclerView>(R.id.appGrid)
-        // Keep the scroll position across the per-resume rebuild.
-        val scrollState = grid.layoutManager?.onSaveInstanceState()
-        val span = if (store.currentLayout == "5-column grid") 5 else 4
-        grid.layoutManager = GridLayoutManager(this, span)
-        grid.adapter = HomeAdapter(
-            this, folderItems, loose, store.currentLook(),
-            onAppClicked = { app -> launchApp(app) },
-            onAppLongClicked = { app -> showMoveToFolderDialog(app) },
-            onFolderClicked = { folder, folderApps -> showFolderDialog(folder, folderApps) },
-            onFolderLongClicked = { folder -> showFolderOptionsDialog(folder) },
-            fontName = store.currentFont,
-            iconName = store.currentIcon,
-            span = span
-        )
-        if (scrollState != null) {
-            grid.layoutManager?.onRestoreInstanceState(scrollState)
+        val enabled = store.homePagesEnabled
+        val customPages = if (enabled) store.customPages() else emptyList()
+        val keys = if (enabled) {
+            listOf(HomePages.KEY_HOME, HomePages.KEY_ALL_APPS) +
+                customPages.map { it.id }
+        } else {
+            listOf(HomePages.KEY_LEGACY)
         }
+        val structureChanged = keys != pageKeys
+        pageKeys = keys
+        // Drop cached pages that no longer exist.
+        pageContainers.keys.retainAll(keys.toSet())
+        pageGrids.keys.retainAll(keys.toSet())
+        pageTitles.keys.retainAll(keys.toSet())
+        pageEmptyHints.keys.retainAll(keys.toSet())
+        keys.forEach { pageContainer(it) }
+        hostCompanionPanel()
+
+        val span = if (store.currentLayout == "5-column grid") 5 else 4
+        val look = store.currentLook()
+        for (key in keys) {
+            pageTitles[key]?.text = pageTitle(key)
+            val grid = pageGrids[key] ?: continue
+            // Keep each page's scroll position across refreshes.
+            val scrollState = grid.layoutManager?.onSaveInstanceState()
+            grid.layoutManager = GridLayoutManager(this, span)
+            val custom = customPages.firstOrNull { it.id == key }
+            grid.adapter = when {
+                key == HomePages.KEY_HOME -> HomeAdapter(
+                    this, folderItems, emptyList(), look,
+                    onAppClicked = { app -> launchApp(app) },
+                    onAppLongClicked = { app -> showAppOptionsDialog(app, null) },
+                    onFolderClicked = { folder, folderApps ->
+                        showFolderDialog(folder, folderApps)
+                    },
+                    onFolderLongClicked = { folder ->
+                        showFolderOptionsDialog(folder, null)
+                    },
+                    fontName = store.currentFont,
+                    iconName = store.currentIcon,
+                    span = span
+                )
+                key == HomePages.KEY_LEGACY -> HomeAdapter(
+                    this, folderItems, loose, look,
+                    onAppClicked = { app -> launchApp(app) },
+                    onAppLongClicked = { app -> showAppOptionsDialog(app, null) },
+                    onFolderClicked = { folder, folderApps ->
+                        showFolderDialog(folder, folderApps)
+                    },
+                    onFolderLongClicked = { folder ->
+                        showFolderOptionsDialog(folder, null)
+                    },
+                    fontName = store.currentFont,
+                    iconName = store.currentIcon,
+                    span = span
+                )
+                key == HomePages.KEY_ALL_APPS -> AppAdapter(
+                    this, apps, look,
+                    onAppClicked = { app -> launchApp(app) },
+                    onAppLongClicked = { app -> showAppOptionsDialog(app, null) },
+                    fontName = store.currentFont,
+                    iconName = store.currentIcon
+                )
+                custom != null -> {
+                    // Pinned folders first, then pinned apps, each
+                    // in pin order; dead pins (uninstalled app,
+                    // deleted folder) simply don't render.
+                    val pinnedFolders = custom.items
+                        .filter { it.startsWith("folder:") }
+                        .mapNotNull { item ->
+                            folderItems.firstOrNull {
+                                it.first.id == item.removePrefix("folder:")
+                            }
+                        }
+                    val pinnedApps = custom.items
+                        .filter { it.startsWith("app:") }
+                        .mapNotNull { item ->
+                            apps.firstOrNull {
+                                it.activityInfo.packageName ==
+                                    item.removePrefix("app:")
+                            }
+                        }
+                    pageEmptyHints[key]?.visibility =
+                        if (pinnedFolders.isEmpty() && pinnedApps.isEmpty()) {
+                            View.VISIBLE
+                        } else {
+                            View.GONE
+                        }
+                    HomeAdapter(
+                        this, pinnedFolders, pinnedApps, look,
+                        onAppClicked = { app -> launchApp(app) },
+                        onAppLongClicked = { app ->
+                            showAppOptionsDialog(app, key)
+                        },
+                        onFolderClicked = { folder, folderApps ->
+                            showFolderDialog(folder, folderApps)
+                        },
+                        onFolderLongClicked = { folder ->
+                            showFolderOptionsDialog(folder, key)
+                        },
+                        fontName = store.currentFont,
+                        iconName = store.currentIcon,
+                        span = span
+                    )
+                }
+                else -> AppAdapter(
+                    this, emptyList(), look,
+                    onAppClicked = { app -> launchApp(app) }
+                )
+            }
+            if (custom == null) {
+                pageEmptyHints[key]?.visibility = View.GONE
+            }
+            if (scrollState != null) {
+                grid.layoutManager?.onRestoreInstanceState(scrollState)
+            }
+        }
+
+        if (initialPagePending) {
+            initialPagePending = false
+            val startIndex = keys.indexOf(store.homeStartPageKey)
+            currentPage = if (startIndex >= 0) startIndex else 0
+        }
+        currentPage = currentPage.coerceIn(0, keys.lastIndex)
+        if (structureChanged) {
+            pager.adapter?.notifyDataSetChanged()
+            val target = currentPage
+            pager.post { goToPage(target, smooth = false) }
+        }
+        updatePageDots()
+    }
+
+    /** Long-press an app anywhere: folder, page, and dock options. */
+    private fun showAppOptionsDialog(app: ResolveInfo, fromPageId: String?) {
+        val pkg = app.activityInfo.packageName
+        val label = app.loadLabel(packageManager).toString()
+        val options = mutableListOf<Pair<String, () -> Unit>>()
+        options.add("Move to folder…" to { showMoveToFolderDialog(app) })
+        if (store.homePagesEnabled) {
+            options.add("Add to page…" to {
+                showAddToPageDialog(HomePages.appItem(pkg), label)
+            })
+            if (fromPageId != null) {
+                options.add("Remove from this page" to {
+                    removeItemFromPage(fromPageId, HomePages.appItem(pkg), label)
+                })
+            }
+        }
+        val pinned = store.isDockPinned(pkg)
+        options.add(
+            (if (pinned) "Unpin from dock" else "Pin to dock") to {
+                if (pinned) store.removeDockPin(pkg) else store.pinToDock(pkg)
+                Toast.makeText(
+                    this,
+                    if (pinned) "$label unpinned from dock"
+                    else "$label pinned to dock",
+                    Toast.LENGTH_SHORT
+                ).show()
+                setupDock()
+                refreshCompanionPanel()
+            }
+        )
+        AlertDialog.Builder(this)
+            .setTitle(label)
+            .setItems(options.map { it.first }.toTypedArray()) { _, which ->
+                options[which].second()
+            }
+            .setNegativeButton("Cancel", null)
+            .showTracked()
+    }
+
+    private fun removeItemFromPage(pageId: String, item: String, label: String) {
+        if (store.removeFromPage(pageId, item)) {
+            Toast.makeText(
+                this, "$label removed from ${pageTitle(pageId)}",
+                Toast.LENGTH_SHORT
+            ).show()
+            setupAppGrid()
+            refreshCompanionPanel()
+        }
+    }
+
+    /** Pin an app/folder to a custom page (creating one if needed). */
+    private fun showAddToPageDialog(item: String, label: String) {
+        val pages = store.customPages()
+        if (pages.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle("Add $label to a page")
+                .setMessage(
+                    "No custom pages yet. Create one and $label " +
+                        "will be pinned to it."
+                )
+                .setPositiveButton("Create page") { _, _ ->
+                    showAddPageDialog(item, label)
+                }
+                .setNegativeButton("Cancel", null)
+                .showTracked()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Add $label to…")
+            .setItems(pages.map { page ->
+                page.name + if (item in page.items) " (already there)" else ""
+            }.toTypedArray()) { _, which ->
+                val page = pages[which]
+                if (item in page.items) {
+                    Toast.makeText(
+                        this, "$label is already on ${page.name}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    return@setItems
+                }
+                val lifetimeBefore = store.lifetimeSp
+                store.pinToPage(page.id, item)
+                Toast.makeText(
+                    this,
+                    "$label pinned to ${page.name} " +
+                        earnCustomizationOnce("page-pin:$item"),
+                    Toast.LENGTH_SHORT
+                ).show()
+                announceProgress(lifetimeBefore)
+                setupAppGrid()
+                refreshCompanionPanel()
+            }
+            .setNegativeButton("Cancel", null)
+            .showTracked()
+    }
+
+    /**
+     * Create a custom page (cap: [HomePages.MAX_PAGES] total).
+     * Optionally pins [thenPinItem] to it right away.
+     */
+    private fun showAddPageDialog(
+        thenPinItem: String? = null,
+        thenPinLabel: String? = null
+    ) {
+        if (store.customPages().size >= HomePages.MAX_CUSTOM_PAGES) {
+            Toast.makeText(
+                this,
+                "Page limit reached (${HomePages.MAX_PAGES} pages) — " +
+                    "delete a page to add another",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        val input = EditText(this).apply {
+            hint = "Page name"
+            setText("Page ${store.customPages().size + 3}")
+            selectAll()
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("New page")
+            .setView(input)
+            .setPositiveButton("Create", null)
+            .setNegativeButton("Cancel", null)
+            .showTracked()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val name = HomePages.cleanName(input.text.toString())
+            when {
+                name.isEmpty() -> Toast.makeText(
+                    this, "Give the page a name first", Toast.LENGTH_SHORT
+                ).show()
+                pageNameTaken(name) -> Toast.makeText(
+                    this, "A page named $name already exists",
+                    Toast.LENGTH_SHORT
+                ).show()
+                else -> {
+                    val lifetimeBefore = store.lifetimeSp
+                    val page = store.addCustomPage(name)
+                    if (page == null) {
+                        Toast.makeText(
+                            this, "Page limit reached", Toast.LENGTH_SHORT
+                        ).show()
+                        dialog.dismiss()
+                        return@setOnClickListener
+                    }
+                    var feedback = earnCustomizationOnce("page-add")
+                    if (thenPinItem != null) {
+                        store.pinToPage(page.id, thenPinItem)
+                        feedback += " " +
+                            earnCustomizationOnce("page-pin:$thenPinItem")
+                    }
+                    Toast.makeText(
+                        this,
+                        if (thenPinLabel != null) {
+                            "Page created — $thenPinLabel pinned to " +
+                                "${page.name} $feedback"
+                        } else {
+                            "Page created: ${page.name} $feedback"
+                        },
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    dialog.dismiss()
+                    announceProgress(lifetimeBefore)
+                    setupAppGrid()
+                    refreshCompanionPanel()
+                    val index = pageKeys.indexOf(page.id)
+                    if (index >= 0) pager.post { goToPage(index, smooth = true) }
+                }
+            }
+        }
+    }
+
+    private fun pageNameTaken(name: String, exceptId: String? = null): Boolean =
+        name.equals("Folders", ignoreCase = true) ||
+            name.equals("All apps", ignoreCase = true) ||
+            store.customPages().any {
+                it.id != exceptId && it.name.equals(name, ignoreCase = true)
+            }
+
+    /** Long-press empty space / a page header: manage pages. */
+    private fun showPageOptionsDialog(key: String) {
+        if (!store.homePagesEnabled) return
+        val custom = store.customPages().firstOrNull { it.id == key }
+        val options = mutableListOf<Pair<String, () -> Unit>>()
+        options.add("Add page…" to { showAddPageDialog() })
+        if (store.homeStartPageKey != key) {
+            options.add("Make this my start page" to {
+                store.homeStartPageKey = key
+                Toast.makeText(
+                    this, "Start page: ${pageTitle(key)}", Toast.LENGTH_SHORT
+                ).show()
+            })
+        }
+        if (custom != null) {
+            options.add("Rename page" to { showRenamePageDialog(custom) })
+            val index = store.customPages().indexOfFirst { it.id == key }
+            if (index > 0) {
+                options.add("Move page left" to { movePage(key, -1) })
+            }
+            if (index in 0 until store.customPages().lastIndex) {
+                options.add("Move page right" to { movePage(key, 1) })
+            }
+            options.add("Delete page" to { confirmDeletePage(custom) })
+        }
+        AlertDialog.Builder(this)
+            .setTitle(pageTitle(key))
+            .setItems(options.map { it.first }.toTypedArray()) { _, which ->
+                options[which].second()
+            }
+            .setNegativeButton("Cancel", null)
+            .showTracked()
+    }
+
+    private fun movePage(pageId: String, delta: Int) {
+        val lifetimeBefore = store.lifetimeSp
+        if (!store.moveCustomPage(pageId, delta)) return
+        Toast.makeText(
+            this,
+            "Page moved " + earnCustomizationOnce("page-move:$pageId"),
+            Toast.LENGTH_SHORT
+        ).show()
+        announceProgress(lifetimeBefore)
+        setupAppGrid()
+        refreshCompanionPanel()
+        val index = pageKeys.indexOf(pageId)
+        if (index >= 0) pager.post { goToPage(index, smooth = false) }
+    }
+
+    private fun showRenamePageDialog(page: HomePages.CustomPage) {
+        val input = EditText(this).apply { setText(page.name) }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Rename page")
+            .setView(input)
+            .setPositiveButton("Save", null)
+            .setNegativeButton("Cancel", null)
+            .showTracked()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val name = HomePages.cleanName(input.text.toString())
+            when {
+                name == page.name -> dialog.dismiss()
+                name.isEmpty() -> Toast.makeText(
+                    this, "Give the page a name first", Toast.LENGTH_SHORT
+                ).show()
+                pageNameTaken(name, exceptId = page.id) -> Toast.makeText(
+                    this, "A page named $name already exists",
+                    Toast.LENGTH_SHORT
+                ).show()
+                else -> {
+                    val lifetimeBefore = store.lifetimeSp
+                    store.renameCustomPage(page.id, name)
+                    Toast.makeText(
+                        this,
+                        "Page renamed " +
+                            earnCustomizationOnce("page-rename:${page.id}"),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    dialog.dismiss()
+                    announceProgress(lifetimeBefore)
+                    setupAppGrid()
+                    refreshCompanionPanel()
+                }
+            }
+        }
+    }
+
+    private fun confirmDeletePage(page: HomePages.CustomPage) {
+        AlertDialog.Builder(this)
+            .setTitle("Delete ${page.name}?")
+            .setMessage(
+                "The page goes away. Its apps and folders stay " +
+                    "where they are — only the pins are removed."
+            )
+            .setPositiveButton("Delete") { _, _ ->
+                store.removeCustomPage(page.id)
+                Toast.makeText(
+                    this, "${page.name} deleted", Toast.LENGTH_SHORT
+                ).show()
+                setupAppGrid()
+                refreshCompanionPanel()
+                goToPage(currentPage, smooth = false)
+            }
+            .setNegativeButton("Cancel", null)
+            .showTracked()
     }
 
     /** Open a colored folder: its apps in a grid, tap to launch. */
@@ -481,12 +1132,30 @@ class MainActivity : AppCompatActivity() {
             .showTracked()
     }
 
-    /** Long-press a folder: rename it, or create a new colored folder. */
-    private fun showFolderOptionsDialog(folder: Folders.Folder) {
+    /** Long-press a folder: rename, new folder, or pin to a page. */
+    private fun showFolderOptionsDialog(
+        folder: Folders.Folder,
+        fromPageId: String?
+    ) {
+        val options = mutableListOf<Pair<String, () -> Unit>>()
+        options.add("Rename folder" to { showRenameFolderDialog(folder) })
+        options.add("New folder" to { showNewFolderDialog() })
+        if (store.homePagesEnabled) {
+            options.add("Add to page…" to {
+                showAddToPageDialog(HomePages.folderItem(folder.id), folder.name)
+            })
+            if (fromPageId != null) {
+                options.add("Remove from this page" to {
+                    removeItemFromPage(
+                        fromPageId, HomePages.folderItem(folder.id), folder.name
+                    )
+                })
+            }
+        }
         AlertDialog.Builder(this)
             .setTitle(folder.name)
-            .setItems(arrayOf("Rename folder", "New folder")) { _, which ->
-                if (which == 0) showRenameFolderDialog(folder) else showNewFolderDialog()
+            .setItems(options.map { it.first }.toTypedArray()) { _, which ->
+                options[which].second()
             }
             .setNegativeButton("Cancel", null)
             .showTracked()
@@ -776,31 +1445,31 @@ class MainActivity : AppCompatActivity() {
         val level = store.level()
         val nextStage = Companion.nextStage(store.lifetimeSp)
 
-        findViewById<TextView>(R.id.stageName).text =
+        panelView.findViewById<TextView>(R.id.stageName).text =
             "${stage.name} · Level $level / ${Companion.MAX_LEVEL}"
         // Every owned upgrade shows, not just the fanciest, so a
         // lower purchase is never invisible after buying a higher one.
         val cosmetics = Companion.ownedUpgrades(store.unlockedItems())
-        findViewById<TextView>(R.id.stageLook).text =
+        panelView.findViewById<TextView>(R.id.stageLook).text =
             if (cosmetics.isNotEmpty()) {
                 "${stage.look} · " + cosmetics.joinToString(" · ") { it.name }
             } else {
                 stage.look
             }
-        findViewById<TextView>(R.id.stagePersonality).text =
+        panelView.findViewById<TextView>(R.id.stagePersonality).text =
             "Personality: ${stage.personality}"
 
         // Current look drives the background, accent and icon styles.
         applyLook(store.currentLook())
 
-        findViewById<TextView>(R.id.spBalance).text =
+        panelView.findViewById<TextView>(R.id.spBalance).text =
             "${store.balanceSp} SP · ${store.lifetimeSp} lifetime · " +
                 "${store.earnedToday()}/${store.dailyCap()} today"
 
         // Progress bar fills toward the next level; the line under
         // it also counts down to the next evolution.
-        val progress = findViewById<ProgressBar>(R.id.stageProgress)
-        val progressText = findViewById<TextView>(R.id.stageProgressText)
+        val progress = panelView.findViewById<ProgressBar>(R.id.stageProgress)
+        val progressText = panelView.findViewById<TextView>(R.id.stageProgressText)
         val toNextLevel = Companion.spRemainingToNextLevel(store.lifetimeSp)
         if (toNextLevel != null) {
             val into = store.lifetimeSp - Companion.spForLevel(level)
@@ -821,7 +1490,7 @@ class MainActivity : AppCompatActivity() {
 
         // Per-stage avatar: auto-applied when the stage is reached,
         // customizable per unlocked stage (tap the avatar).
-        findViewById<CompanionAvatarView>(R.id.companionIcon).setAvatar(
+        panelView.findViewById<CompanionAvatarView>(R.id.companionIcon).setAvatar(
             stageName = stage.name,
             custom = store.avatarCustomizationFor(stage.name),
             // Current look's secondary accent colors the classic aura.
@@ -860,11 +1529,11 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.rootLayout).background = background
 
         val accent = Color.parseColor(look.accentHex)
-        findViewById<ProgressBar>(R.id.stageProgress).progressTintList =
+        panelView.findViewById<ProgressBar>(R.id.stageProgress).progressTintList =
             ColorStateList.valueOf(accent)
-        findViewById<TextView>(R.id.spBalance).setTextColor(accent)
+        panelView.findViewById<TextView>(R.id.spBalance).setTextColor(accent)
 
-        val banner = findViewById<TextView>(R.id.rotationBanner)
+        val banner = panelView.findViewById<TextView>(R.id.rotationBanner)
         if (store.rotatedToday()) {
             banner.text = ThemeRotation.announcement(look)
             banner.visibility = View.VISIBLE

@@ -869,6 +869,11 @@ class CompanionStore(context: Context) {
         val toStore = folders()
             .filter { it.id != folderId && it !in Folders.DEFAULTS }
         val assignments = folderAssignments().filterValues { it != folderId }
+        // A deleted folder must not linger as a dead pin on a
+        // custom home page.
+        val pages = customPages().map { page ->
+            page.copy(items = page.items - HomePages.folderItem(folderId))
+        }
         prefs.edit()
             .putString(
                 KEY_CUSTOM_FOLDERS,
@@ -878,6 +883,7 @@ class CompanionStore(context: Context) {
                 KEY_FOLDER_ASSIGNMENTS,
                 assignments.entries.joinToString(";") { "${it.key}=${it.value}" }
             )
+            .putString(KEY_HOME_CUSTOM_PAGES, HomePages.encode(pages))
             .apply()
         return true
     }
@@ -885,6 +891,98 @@ class CompanionStore(context: Context) {
     /** Apps JP dismissed a folder suggestion for — never nagged again. */
     fun dismissedFolderSuggestions(): Set<String> =
         prefs.getStringSet(KEY_DISMISSED_FOLDER_SUGGESTIONS, emptySet()) ?: emptySet()
+
+
+    // --- Swipeable home pages ---
+    // Presentation only: folder assignments and app data are
+    // untouched, so turning pages off restores the old single
+    // scrolling home exactly. Corrupt page data decodes to the
+    // default folders + all-apps pair (see HomePages.decode).
+
+    /** Pages on (default) or the old single-scroll home. */
+    var homePagesEnabled: Boolean
+        get() = prefs.getBoolean(KEY_HOME_PAGES_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_HOME_PAGES_ENABLED, value).apply()
+
+    /** Page shown first on a cold start: home / all-apps / custom id. */
+    var homeStartPageKey: String
+        get() = prefs.getString(KEY_HOME_START_PAGE, HomePages.KEY_HOME)
+            ?: HomePages.KEY_HOME
+        set(value) = prefs.edit().putString(KEY_HOME_START_PAGE, value).apply()
+
+    fun customPages(): List<HomePages.CustomPage> =
+        HomePages.decode(prefs.getString(KEY_HOME_CUSTOM_PAGES, null))
+
+    private fun saveCustomPages(pages: List<HomePages.CustomPage>) {
+        prefs.edit()
+            .putString(KEY_HOME_CUSTOM_PAGES, HomePages.encode(pages))
+            .apply()
+    }
+
+    /** Add a custom page, or null when already at the page cap. */
+    fun addCustomPage(name: String): HomePages.CustomPage? {
+        val pages = customPages()
+        if (pages.size >= HomePages.MAX_CUSTOM_PAGES) return null
+        val page = HomePages.CustomPage(
+            id = "page-" + System.currentTimeMillis(),
+            name = HomePages.cleanName(name).ifEmpty { "Page ${pages.size + 3}" }
+        )
+        saveCustomPages(pages + page)
+        return page
+    }
+
+    fun removeCustomPage(pageId: String): Boolean {
+        val pages = customPages()
+        if (pages.none { it.id == pageId }) return false
+        saveCustomPages(pages.filter { it.id != pageId })
+        if (homeStartPageKey == pageId) homeStartPageKey = HomePages.KEY_HOME
+        return true
+    }
+
+    fun renameCustomPage(pageId: String, name: String): Boolean {
+        val clean = HomePages.cleanName(name)
+        if (clean.isEmpty()) return false
+        val pages = customPages()
+        if (pages.none { it.id == pageId }) return false
+        saveCustomPages(pages.map {
+            if (it.id == pageId) it.copy(name = clean) else it
+        })
+        return true
+    }
+
+    /** Move a custom page one slot earlier/later among custom pages. */
+    fun moveCustomPage(pageId: String, delta: Int): Boolean {
+        val pages = customPages().toMutableList()
+        val from = pages.indexOfFirst { it.id == pageId }
+        val to = from + delta
+        if (from < 0 || to !in pages.indices) return false
+        val page = pages.removeAt(from)
+        pages.add(to, page)
+        saveCustomPages(pages)
+        return true
+    }
+
+    /** Pin an app/folder item to a custom page. True if it changed. */
+    fun pinToPage(pageId: String, item: String): Boolean {
+        val pages = customPages()
+        val page = pages.firstOrNull { it.id == pageId } ?: return false
+        if (item in page.items) return false
+        saveCustomPages(pages.map {
+            if (it.id == pageId) it.copy(items = it.items + item) else it
+        })
+        return true
+    }
+
+    /** Remove a pinned item from a custom page. True if it changed. */
+    fun removeFromPage(pageId: String, item: String): Boolean {
+        val pages = customPages()
+        val page = pages.firstOrNull { it.id == pageId } ?: return false
+        if (item !in page.items) return false
+        saveCustomPages(pages.map {
+            if (it.id == pageId) it.copy(items = it.items - item) else it
+        })
+        return true
+    }
 
     // --- Per-stage companion avatars ---
     // Auto-applied default per evolution stage; JP can override any
@@ -1066,5 +1164,8 @@ class CompanionStore(context: Context) {
         private const val KEY_LAST_DROP_ROLL_DATE = "last_drop_roll_date"
         private const val KEY_LAST_DROP_LEVEL = "last_drop_level"
         private const val KEY_DROP_EQUIP_AWARDED = "drop_equip_awarded"
+        private const val KEY_HOME_PAGES_ENABLED = "home_pages_enabled"
+        private const val KEY_HOME_CUSTOM_PAGES = "home_custom_pages"
+        private const val KEY_HOME_START_PAGE = "home_start_page"
     }
 }

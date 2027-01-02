@@ -46,4 +46,6 @@
     <string name="customize_apply">Apply</string>
     <string name="customize_cancel">Cancel</string>
     <string name="customize_reset">Reset</string>
+    <string name="pages_heading">Home pages</string>
+    <string name="pages_switch">Swipeable home pages</string>
 </resources>
