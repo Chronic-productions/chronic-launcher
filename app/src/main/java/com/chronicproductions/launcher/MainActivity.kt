@@ -1,5 +1,10 @@
 package com.chronicproductions.launcher
 
+import android.app.Activity
+import android.appwidget.AppWidgetHost
+import android.appwidget.AppWidgetHostView
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -15,8 +20,12 @@ import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.text.Editable
+import android.text.TextWatcher
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ListView
 import android.widget.LinearLayout
 import android.widget.ImageView
 import android.widget.ProgressBar
@@ -31,6 +40,13 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.PagerSnapHelper
 import androidx.recyclerview.widget.RecyclerView
 import java.time.LocalDate
+
+// Widget host/request constants. Top-level, NOT a companion
+// object: an own companion object would shadow the top-level
+// Companion logic object used all over this activity.
+private const val WIDGET_HOST_ID = 1024
+private const val REQUEST_BIND_WIDGET = 4101
+private const val REQUEST_CONFIGURE_WIDGET = 4102
 
 /**
  * Home screen: app grid, dock, and the AI companion panel.
@@ -100,11 +116,25 @@ class MainActivity : AppCompatActivity() {
     private val pageEmptyHints = mutableMapOf<String, TextView>()
     private var currentPage: Int = 0
     private var initialPagePending: Boolean = true
+    // Android app widgets on home/custom pages (not All apps,
+    // which stays a clean A-Z list). Host views are cached by
+    // appWidgetId like page grids, so resumes don't recreate
+    // them; the area above each page's grid is rebuilt only
+    // when that page's placements change.
+    private lateinit var appWidgetManager: AppWidgetManager
+    private lateinit var appWidgetHost: AppWidgetHost
+    private val pageWidgetAreas = mutableMapOf<String, LinearLayout>()
+    private val widgetViews = mutableMapOf<Int, View>()
+    private val widgetAreaSignatures = mutableMapOf<String, String>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         store = CompanionStore(this)
+        appWidgetManager = AppWidgetManager.getInstance(this)
+        // Stable host id: allocated widget ids are tied to it
+        // and must survive updates/restarts.
+        appWidgetHost = AppWidgetHost(this, WIDGET_HOST_ID)
 
         // A launcher's home screen absorbs Back; the default
         // handling would finish this activity. Dialogs still
@@ -299,6 +329,50 @@ class MainActivity : AppCompatActivity() {
             }
             .setNegativeButton("Later", null)
             .showTracked()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // Widgets only receive updates while the host listens.
+        try {
+            appWidgetHost.startListening()
+        } catch (e: Exception) {
+            // A dead provider must not take the home screen down.
+        }
+    }
+
+    override fun onStop() {
+        try {
+            appWidgetHost.stopListening()
+        } catch (e: Exception) {
+            // Same guard as startListening.
+        }
+        super.onStop()
+    }
+
+    @Deprecated("Bind/configure results arrive here")
+    override fun onActivityResult(
+        requestCode: Int,
+        resultCode: Int,
+        data: Intent?
+    ) {
+        super.onActivityResult(requestCode, resultCode, data)
+        when (requestCode) {
+            REQUEST_BIND_WIDGET -> {
+                if (resultCode == Activity.RESULT_OK) {
+                    afterWidgetBound()
+                } else {
+                    cancelPendingWidget("Widget not added")
+                }
+            }
+            REQUEST_CONFIGURE_WIDGET -> {
+                if (resultCode == Activity.RESULT_OK) {
+                    finishPendingWidget()
+                } else {
+                    cancelPendingWidget("Widget setup cancelled")
+                }
+            }
+        }
     }
 
     override fun onPause() {
@@ -528,6 +602,12 @@ class MainActivity : AppCompatActivity() {
             }
             pageTitles[key] = title
             header.addView(title)
+            if (widgetsAllowedOn(key)) {
+                header.addView(Button(this).apply {
+                    text = "+ Widget"
+                    setOnClickListener { showWidgetPickerDialog(key) }
+                })
+            }
             if (key == HomePages.KEY_HOME) {
                 header.addView(Button(this).apply {
                     text = "+ Page"
@@ -551,6 +631,14 @@ class MainActivity : AppCompatActivity() {
             )
             visibility = View.GONE
         }
+        // Widgets stack above the grid; the grid keeps the
+        // remaining height and its own scroll.
+        val widgetArea = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        pageWidgetAreas[key] = widgetArea
+        container.addView(widgetArea)
         pageEmptyHints[key] = emptyHint
         container.addView(emptyHint)
         val grid = RecyclerView(this).apply {
@@ -565,11 +653,17 @@ class MainActivity : AppCompatActivity() {
         // Long-press empty space: page options (add/rename/move/
         // delete). Item long-presses consume their own touches.
         val pageLongClick = View.OnLongClickListener {
-            if (store.homePagesEnabled) {
-                showPageOptionsDialog(key)
-                true
-            } else {
-                false
+            when {
+                store.homePagesEnabled -> {
+                    showPageOptionsDialog(key)
+                    true
+                }
+                // Pages off: long-press still offers widgets.
+                key == HomePages.KEY_LEGACY -> {
+                    showWidgetPickerDialog(key)
+                    true
+                }
+                else -> false
             }
         }
         container.setOnLongClickListener(pageLongClick)
@@ -625,8 +719,11 @@ class MainActivity : AppCompatActivity() {
         pageGrids.keys.retainAll(keys.toSet())
         pageTitles.keys.retainAll(keys.toSet())
         pageEmptyHints.keys.retainAll(keys.toSet())
+        pageWidgetAreas.keys.retainAll(keys.toSet())
+        widgetAreaSignatures.keys.retainAll(keys.toSet())
         keys.forEach { pageContainer(it) }
         hostCompanionPanel()
+        refreshWidgets(keys)
 
         val span = if (store.currentLayout == "5-column grid") 5 else 4
         val look = store.currentLook()
@@ -693,7 +790,11 @@ class MainActivity : AppCompatActivity() {
                             }
                         }
                     pageEmptyHints[key]?.visibility =
-                        if (pinnedFolders.isEmpty() && pinnedApps.isEmpty()) {
+                        if (pinnedFolders.isEmpty() && pinnedApps.isEmpty() &&
+                            placementsForPage(
+                                key, store.widgetPlacements()
+                            ).isEmpty()
+                        ) {
                             View.VISIBLE
                         } else {
                             View.GONE
@@ -925,6 +1026,9 @@ class MainActivity : AppCompatActivity() {
         if (!store.homePagesEnabled) return
         val custom = store.customPages().firstOrNull { it.id == key }
         val options = mutableListOf<Pair<String, () -> Unit>>()
+        if (widgetsAllowedOn(key)) {
+            options.add("Add widget…" to { showWidgetPickerDialog(key) })
+        }
         options.add("Add page…" to { showAddPageDialog() })
         if (store.homeStartPageKey != key) {
             options.add("Make this my start page" to {
@@ -1011,9 +1115,14 @@ class MainActivity : AppCompatActivity() {
             .setTitle("Delete ${page.name}?")
             .setMessage(
                 "The page goes away. Its apps and folders stay " +
-                    "where they are — only the pins are removed."
+                    "where they are — only the pins are removed. " +
+                    "Widgets on the page are removed too."
             )
             .setPositiveButton("Delete") { _, _ ->
+                store.widgetPlacements()
+                    .filter { it.pageKey == page.id }
+                    .forEach { deleteWidgetId(it.appWidgetId) }
+                widgetAreaSignatures.clear()
                 store.removeCustomPage(page.id)
                 Toast.makeText(
                     this, "${page.name} deleted", Toast.LENGTH_SHORT
@@ -1793,4 +1902,599 @@ class MainActivity : AppCompatActivity() {
         setupDock()
         refreshCompanionPanel()
     }
+    // --- Home-page widgets ---
+    // Add: "+ Widget" in a page header or long-press empty
+    // space -> "Add widget…". Bind via bindAppWidgetIdIfAllowed,
+    // else the system ACTION_APPWIDGET_BIND permission screen
+    // (BIND_APPWIDGET itself is signature-level, never declared).
+    // Configure activity runs when the provider has one. Every
+    // cancel/failure deletes the allocated id — no leaks.
+    // Edit: small ✎ handle on each widget (resize/remove), so
+    // the widget's own taps/long-presses are never stolen.
+
+    private fun widgetsAllowedOn(key: String): Boolean =
+        key != HomePages.KEY_ALL_APPS
+
+    /** Placements shown on [key]; legacy home shows Folders widgets. */
+    private fun placementsForPage(
+        key: String,
+        all: List<HomeWidgets.Placement>
+    ): List<HomeWidgets.Placement> = when (key) {
+        HomePages.KEY_LEGACY -> all.filter {
+            it.pageKey == HomePages.KEY_HOME ||
+                it.pageKey == HomePages.KEY_LEGACY
+        }
+        else -> all.filter { it.pageKey == key }
+    }
+
+    /**
+     * Rebuild each page's widget area if its placements changed.
+     * Host views are cached by id and re-parented, not recreated.
+     * Widgets on a deleted custom page are cleaned up (id
+     * deleted) — but only while pages are on; with pages off,
+     * custom-page widgets stay saved for when pages return.
+     */
+    private fun refreshWidgets(keys: List<String>) {
+        var all = store.widgetPlacements()
+        if (store.homePagesEnabled) {
+            val validKeys = keys.toSet() + HomePages.KEY_LEGACY
+            val orphans = all.filter { it.pageKey !in validKeys }
+            if (orphans.isNotEmpty()) {
+                orphans.forEach { deleteWidgetId(it.appWidgetId) }
+                all = all.filter { it.pageKey in validKeys }
+            }
+        }
+        val liveIds = all.map { it.appWidgetId }.toSet()
+        widgetViews.keys.retainAll(liveIds)
+        for (key in keys) {
+            val area = pageWidgetAreas[key] ?: continue
+            val placements = if (widgetsAllowedOn(key)) {
+                placementsForPage(key, all)
+            } else {
+                emptyList()
+            }
+            val signature = HomeWidgets.encode(placements)
+            if (widgetAreaSignatures[key] == signature) continue
+            widgetAreaSignatures[key] = signature
+            area.removeAllViews()
+            for (placement in placements) {
+                area.addView(widgetRow(placement))
+            }
+            area.visibility =
+                if (placements.isEmpty()) View.GONE else View.VISIBLE
+            // A custom page with only widgets is not "empty".
+            if (placements.isNotEmpty()) {
+                pageEmptyHints[key]?.visibility = View.GONE
+            }
+        }
+    }
+
+    private fun deleteWidgetId(appWidgetId: Int) {
+        try {
+            appWidgetHost.deleteAppWidgetId(appWidgetId)
+        } catch (e: Exception) {
+            // Already gone; placement removal still proceeds.
+        }
+        store.removeWidgetPlacement(appWidgetId)
+        widgetViews.remove(appWidgetId)
+    }
+
+    /** One widget row: host view sized by cells + ✎ edit handle. */
+    private fun widgetRow(
+        placement: HomeWidgets.Placement
+    ): View {
+        val density = resources.displayMetrics.density
+        val heightPx = (HomeWidgets.cellsToDp(placement.heightCells) *
+            density).toInt()
+        val frame = FrameLayout(this)
+        val content = widgetContentView(placement)
+        (content.parent as? ViewGroup)?.removeView(content)
+        frame.addView(
+            content,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        val handle = Button(this).apply {
+            text = "✎"
+            textSize = 13f
+            minWidth = 0
+            minimumWidth = 0
+            setPadding(0, 0, 0, 0)
+            alpha = 0.85f
+            contentDescription = "Widget options"
+            setOnClickListener { showWidgetOptionsDialog(placement) }
+        }
+        frame.addView(
+            handle,
+            FrameLayout.LayoutParams(
+                (36 * density).toInt(), (36 * density).toInt(),
+                Gravity.TOP or Gravity.END
+            )
+        )
+        // Width by cells: weighted row with a spacer, so a 2-cell
+        // widget takes half the page width on any screen.
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = (6 * density).toInt() }
+        }
+        row.addView(
+            frame,
+            LinearLayout.LayoutParams(
+                0, heightPx, placement.widthCells.toFloat()
+            )
+        )
+        val spacerCells = HomeWidgets.MAX_CELLS - placement.widthCells
+        if (spacerCells > 0) {
+            row.addView(
+                View(this),
+                LinearLayout.LayoutParams(
+                    0, heightPx, spacerCells.toFloat()
+                )
+            )
+        }
+        return row
+    }
+
+    /**
+     * Cached host view for a placement, or a removable
+     * placeholder when the provider app is gone / the id no
+     * longer resolves. Never crashes the home screen.
+     */
+    private fun widgetContentView(
+        placement: HomeWidgets.Placement
+    ): View {
+        widgetViews[placement.appWidgetId]?.let { return it }
+        val info = try {
+            appWidgetManager.getAppWidgetInfo(placement.appWidgetId)
+        } catch (e: Exception) {
+            null
+        }
+        val view: View = if (info != null &&
+            info.provider.flattenToString() == placement.provider
+        ) {
+            try {
+                val hostView = appWidgetHost.createView(
+                    this, placement.appWidgetId, info
+                )
+                hostView.setAppWidget(placement.appWidgetId, info)
+                updateWidgetSize(hostView, placement)
+                hostView
+            } catch (e: Exception) {
+                widgetPlaceholder(placement)
+            }
+        } else {
+            widgetPlaceholder(placement)
+        }
+        widgetViews[placement.appWidgetId] = view
+        return view
+    }
+
+    private fun widgetPlaceholder(
+        placement: HomeWidgets.Placement
+    ): View {
+        val density = resources.displayMetrics.density
+        val appName = placement.provider.substringBefore('/')
+        return TextView(this).apply {
+            text = "Widget unavailable — $appName is gone.\n" +
+                "Tap ✎ to remove it."
+            textSize = 14f
+            setTextColor(getColor(R.color.text_secondary))
+            gravity = Gravity.CENTER
+            setPadding(
+                (12 * density).toInt(), (12 * density).toInt(),
+                (12 * density).toInt(), (12 * density).toInt()
+            )
+            setBackgroundResource(R.drawable.card_background)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun updateWidgetSize(
+        hostView: AppWidgetHostView,
+        placement: HomeWidgets.Placement
+    ) {
+        val metrics = resources.displayMetrics
+        val pageWidthDp = metrics.widthPixels / metrics.density - 32f
+        val widthDp = (pageWidthDp * placement.widthCells /
+            HomeWidgets.MAX_CELLS).toInt().coerceAtLeast(40)
+        val heightDp = HomeWidgets.cellsToDp(placement.heightCells)
+        try {
+            hostView.updateAppWidgetSize(
+                null, widthDp, heightDp, widthDp, heightDp
+            )
+        } catch (e: Exception) {
+            // Sizing hint only; the view still renders.
+        }
+    }
+
+    private fun showWidgetOptionsDialog(
+        placement: HomeWidgets.Placement
+    ) {
+        val label = widgetLabel(placement)
+        AlertDialog.Builder(this)
+            .setTitle(label)
+            .setItems(arrayOf("Resize…", "Remove widget")) { _, which ->
+                if (which == 0) {
+                    showWidgetResizeDialog(placement)
+                } else {
+                    confirmRemoveWidget(placement, label)
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .showTracked()
+    }
+
+    private fun widgetLabel(placement: HomeWidgets.Placement): String {
+        val info = try {
+            appWidgetManager.getAppWidgetInfo(placement.appWidgetId)
+        } catch (e: Exception) {
+            null
+        }
+        return info?.loadLabel(packageManager)
+            ?: placement.provider.substringBefore('/')
+    }
+
+    private fun confirmRemoveWidget(
+        placement: HomeWidgets.Placement,
+        label: String
+    ) {
+        AlertDialog.Builder(this)
+            .setTitle("Remove $label?")
+            .setMessage("The widget comes off this page.")
+            .setPositiveButton("Remove") { _, _ ->
+                deleteWidgetId(placement.appWidgetId)
+                widgetAreaSignatures.clear()
+                Toast.makeText(
+                    this, "$label removed", Toast.LENGTH_SHORT
+                ).show()
+                setupAppGrid()
+                refreshCompanionPanel()
+            }
+            .setNegativeButton("Cancel", null)
+            .showTracked()
+    }
+
+    private fun showWidgetResizeDialog(
+        placement: HomeWidgets.Placement
+    ) {
+        val info = try {
+            appWidgetManager.getAppWidgetInfo(placement.appWidgetId)
+        } catch (e: Exception) {
+            null
+        }
+        val widths = cellRange(
+            minDp = info?.minWidth ?: 0,
+            maxDp = info?.maxResizeWidth ?: 0,
+            resizable = info == null ||
+                info.resizeMode and
+                AppWidgetProviderInfo.RESIZE_HORIZONTAL != 0,
+            current = placement.widthCells
+        )
+        val heights = cellRange(
+            minDp = info?.minHeight ?: 0,
+            maxDp = info?.maxResizeHeight ?: 0,
+            resizable = info == null ||
+                info.resizeMode and
+                AppWidgetProviderInfo.RESIZE_VERTICAL != 0,
+            current = placement.heightCells
+        )
+        val sizes = widths.flatMap { w ->
+            heights.map { h -> w to h }
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Widget size (width × height)")
+            .setItems(sizes.map { (w, h) ->
+                "$w × $h" + if (w == placement.widthCells &&
+                    h == placement.heightCells
+                ) {
+                    " (current)"
+                } else {
+                    ""
+                }
+            }.toTypedArray()) { _, which ->
+                val (w, h) = sizes[which]
+                if (w == placement.widthCells &&
+                    h == placement.heightCells
+                ) {
+                    return@setItems
+                }
+                if (!store.resizeWidgetPlacement(
+                        placement.appWidgetId, w, h
+                    )
+                ) {
+                    Toast.makeText(
+                        this,
+                        "Too tall for this page — remove or shrink " +
+                            "another widget first",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return@setItems
+                }
+                // Force the area (and size hint) to rebuild.
+                widgetViews.remove(placement.appWidgetId)
+                widgetAreaSignatures.clear()
+                setupAppGrid()
+                refreshCompanionPanel()
+            }
+            .setNegativeButton("Cancel", null)
+            .showTracked()
+    }
+
+    /** Allowed cell counts for one dimension of a widget. */
+    private fun cellRange(
+        minDp: Int,
+        maxDp: Int,
+        resizable: Boolean,
+        current: Int
+    ): List<Int> {
+        if (!resizable) return listOf(current)
+        val min = HomeWidgets.dpToCells(minDp)
+        val max = if (maxDp > 0) {
+            HomeWidgets.dpToCells(maxDp)
+        } else {
+            HomeWidgets.MAX_CELLS
+        }
+        val lo = minOf(min, current)
+        val hi = maxOf(max, current)
+            .coerceAtMost(HomeWidgets.MAX_CELLS)
+        return (lo..hi).toList().ifEmpty { listOf(current) }
+    }
+
+    /**
+     * Widget picker: installed home-screen providers grouped by
+     * app (sorted app, then widget), searchable, with size.
+     */
+    private fun showWidgetPickerDialog(pageKey: String) {
+        val targetKey = if (pageKey == HomePages.KEY_LEGACY) {
+            HomePages.KEY_HOME
+        } else {
+            pageKey
+        }
+        val existing = store.widgetPlacements()
+            .filter { it.pageKey == targetKey }
+        if (existing.size >= HomeWidgets.MAX_PER_PAGE) {
+            Toast.makeText(
+                this,
+                "Widget limit on this page " +
+                    "(${HomeWidgets.MAX_PER_PAGE}) — remove one first",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        val providers = try {
+            appWidgetManager.installedProviders
+        } catch (e: Exception) {
+            emptyList()
+        }.filter {
+            it.widgetCategory and
+                AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN != 0
+        }.map { info ->
+            val appLabel = try {
+                packageManager.getApplicationLabel(
+                    packageManager.getApplicationInfo(
+                        info.provider.packageName, 0
+                    )
+                ).toString()
+            } catch (e: Exception) {
+                info.provider.packageName
+            }
+            Triple(appLabel, info.loadLabel(packageManager), info)
+        }.sortedWith(
+            compareBy(
+                { it.first.lowercase() }, { it.second.lowercase() }
+            )
+        )
+        if (providers.isEmpty()) {
+            Toast.makeText(
+                this, "No widgets found on this phone",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        val density = resources.displayMetrics.density
+        val search = EditText(this).apply {
+            hint = "Search widgets"
+            setSingleLine(true)
+        }
+        val list = ListView(this)
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(
+                (16 * density).toInt(), (8 * density).toInt(),
+                (16 * density).toInt(), 0
+            )
+            addView(search)
+            addView(
+                list,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    (420 * density).toInt()
+                )
+            )
+        }
+        var shown = providers
+        fun rowText(entry: Triple<String, String, AppWidgetProviderInfo>):
+            String {
+            val info = entry.third
+            val w = HomeWidgets.dpToCells(info.minWidth)
+            val h = HomeWidgets.dpToCells(info.minHeight)
+            return "${entry.first} — ${entry.second}  ($w×$h)"
+        }
+        val adapter = ArrayAdapter(
+            this, android.R.layout.simple_list_item_1,
+            shown.map { rowText(it) }
+        )
+        list.adapter = adapter
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Add widget to ${pageTitle(pageKey)}")
+            .setView(container)
+            .setNegativeButton("Cancel", null)
+            .showTracked()
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(
+                s: CharSequence?, start: Int, count: Int, after: Int
+            ) = Unit
+
+            override fun onTextChanged(
+                s: CharSequence?, start: Int, before: Int, count: Int
+            ) = Unit
+
+            override fun afterTextChanged(s: Editable?) {
+                val query = s?.toString()?.trim()?.lowercase()
+                    .orEmpty()
+                shown = if (query.isEmpty()) {
+                    providers
+                } else {
+                    providers.filter {
+                        it.first.lowercase().contains(query) ||
+                            it.second.lowercase().contains(query)
+                    }
+                }
+                adapter.clear()
+                adapter.addAll(shown.map { rowText(it) })
+                adapter.notifyDataSetChanged()
+            }
+        })
+        list.setOnItemClickListener { _, _, position, _ ->
+            val info = shown.getOrNull(position)?.third
+                ?: return@setOnItemClickListener
+            dialog.dismiss()
+            startAddWidget(targetKey, info)
+        }
+    }
+
+    /** Allocate an id and bind it (system permission if needed). */
+    private fun startAddWidget(
+        pageKey: String,
+        info: AppWidgetProviderInfo
+    ) {
+        // A stale pending add (killed mid-flow) is cleaned first.
+        store.pendingWidget?.let { deleteWidgetId(it.appWidgetId) }
+        val appWidgetId = try {
+            appWidgetHost.allocateAppWidgetId()
+        } catch (e: Exception) {
+            Toast.makeText(
+                this, "Could not add that widget", Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        val placement = HomeWidgets.Placement(
+            pageKey = pageKey,
+            appWidgetId = appWidgetId,
+            provider = info.provider.flattenToString(),
+            widthCells = HomeWidgets.dpToCells(info.minWidth),
+            heightCells = HomeWidgets.dpToCells(info.minHeight)
+        )
+        if (!HomeWidgets.fits(store.widgetPlacements(), placement)) {
+            deleteWidgetId(appWidgetId)
+            Toast.makeText(
+                this,
+                "No room for that widget on this page — remove " +
+                    "or shrink another widget first",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        store.pendingWidget = placement
+        val bound = try {
+            appWidgetManager.bindAppWidgetIdIfAllowed(
+                appWidgetId, info.provider
+            )
+        } catch (e: Exception) {
+            false
+        }
+        if (bound) {
+            afterWidgetBound()
+            return
+        }
+        val intent = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+            .putExtra(
+                AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider
+            )
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQUEST_BIND_WIDGET)
+        } catch (e: Exception) {
+            cancelPendingWidget("Could not add that widget")
+        }
+    }
+
+    /** Bound: run the provider's configure screen if it has one. */
+    private fun afterWidgetBound() {
+        val pending = store.pendingWidget ?: return
+        val info = try {
+            appWidgetManager.getAppWidgetInfo(pending.appWidgetId)
+        } catch (e: Exception) {
+            null
+        }
+        if (info == null) {
+            cancelPendingWidget("Could not add that widget")
+            return
+        }
+        val configure = info.configure
+        if (configure == null) {
+            finishPendingWidget()
+            return
+        }
+        val intent = Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE)
+            .setComponent(configure)
+            .putExtra(
+                AppWidgetManager.EXTRA_APPWIDGET_ID, pending.appWidgetId
+            )
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQUEST_CONFIGURE_WIDGET)
+        } catch (e: Exception) {
+            // Configure screen missing: place it unconfigured
+            // rather than losing the widget entirely.
+            finishPendingWidget()
+        }
+    }
+
+    private fun finishPendingWidget() {
+        val pending = store.pendingWidget ?: return
+        store.pendingWidget = null
+        if (!store.addWidgetPlacement(pending)) {
+            deleteWidgetId(pending.appWidgetId)
+            Toast.makeText(
+                this, "No room for that widget on this page",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        val lifetimeBefore = store.lifetimeSp
+        val label = widgetLabel(pending)
+        Toast.makeText(
+            this,
+            "$label widget added " +
+                earnCustomizationOnce("widget-add:${pending.provider}"),
+            Toast.LENGTH_SHORT
+        ).show()
+        announceProgress(lifetimeBefore)
+        widgetAreaSignatures.clear()
+        setupAppGrid()
+        refreshCompanionPanel()
+        val index = pageKeys.indexOf(
+            if (store.homePagesEnabled) {
+                pending.pageKey
+            } else {
+                HomePages.KEY_LEGACY
+            }
+        )
+        if (index >= 0) pager.post { goToPage(index, smooth = true) }
+    }
+
+    private fun cancelPendingWidget(message: String) {
+        val pending = store.pendingWidget
+        store.pendingWidget = null
+        if (pending != null) deleteWidgetId(pending.appWidgetId)
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
+
 }

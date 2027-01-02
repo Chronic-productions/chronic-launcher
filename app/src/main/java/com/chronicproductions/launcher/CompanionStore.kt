@@ -984,6 +984,85 @@ class CompanionStore(context: Context) {
         return true
     }
 
+    // --- Home-page widgets ---
+    // Placements only (page, AppWidgetHost id, provider, size);
+    // MainActivity owns the host and deletes ids it removes.
+    // Corrupt data decodes to no widgets (see HomeWidgets).
+
+    fun widgetPlacements(): List<HomeWidgets.Placement> =
+        HomeWidgets.decode(prefs.getString(KEY_HOME_WIDGETS, null))
+
+    private fun saveWidgetPlacements(
+        placements: List<HomeWidgets.Placement>
+    ) {
+        prefs.edit()
+            .putString(KEY_HOME_WIDGETS, HomeWidgets.encode(placements))
+            .apply()
+    }
+
+    /** Add a placement. False if it does not fit on its page. */
+    fun addWidgetPlacement(placement: HomeWidgets.Placement): Boolean {
+        val existing = widgetPlacements()
+        if (existing.any { it.appWidgetId == placement.appWidgetId }) {
+            return false
+        }
+        if (!HomeWidgets.fits(existing, placement)) return false
+        saveWidgetPlacements(existing + placement)
+        return true
+    }
+
+    fun removeWidgetPlacement(appWidgetId: Int): Boolean {
+        val existing = widgetPlacements()
+        if (existing.none { it.appWidgetId == appWidgetId }) return false
+        saveWidgetPlacements(
+            existing.filter { it.appWidgetId != appWidgetId }
+        )
+        return true
+    }
+
+    /** Resize a placed widget. False if unknown or over page cap. */
+    fun resizeWidgetPlacement(
+        appWidgetId: Int,
+        widthCells: Int,
+        heightCells: Int
+    ): Boolean {
+        val existing = widgetPlacements()
+        val current = existing.firstOrNull {
+            it.appWidgetId == appWidgetId
+        } ?: return false
+        val resized = current.copy(
+            widthCells = HomeWidgets.cleanCells(widthCells),
+            heightCells = HomeWidgets.cleanCells(heightCells)
+        )
+        if (!HomeWidgets.fits(existing, resized)) return false
+        saveWidgetPlacements(existing.map {
+            if (it.appWidgetId == appWidgetId) resized else it
+        })
+        return true
+    }
+
+    /**
+     * A widget add in flight (bind/configure screens showing),
+     * persisted so process death mid-flow can still finish or
+     * clean up the allocated id. Stored as one encoded placement.
+     */
+    var pendingWidget: HomeWidgets.Placement?
+        get() = HomeWidgets.decode(
+            prefs.getString(KEY_PENDING_WIDGET, null)
+        ).firstOrNull()
+        set(value) {
+            val editor = prefs.edit()
+            if (value == null) {
+                editor.remove(KEY_PENDING_WIDGET)
+            } else {
+                editor.putString(
+                    KEY_PENDING_WIDGET,
+                    HomeWidgets.encode(listOf(value))
+                )
+            }
+            editor.apply()
+        }
+
     // --- Per-stage companion avatars ---
     // Auto-applied default per evolution stage; JP can override any
     // unlocked stage's style/color. Stored stageName -> "style|color".
@@ -1167,5 +1246,7 @@ class CompanionStore(context: Context) {
         private const val KEY_HOME_PAGES_ENABLED = "home_pages_enabled"
         private const val KEY_HOME_CUSTOM_PAGES = "home_custom_pages"
         private const val KEY_HOME_START_PAGE = "home_start_page"
+        private const val KEY_HOME_WIDGETS = "home_widgets"
+        private const val KEY_PENDING_WIDGET = "pending_widget"
     }
 }

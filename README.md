@@ -18,6 +18,15 @@ and evolves as you use it. Dark, minimal style throughout.
   start page). Page dots sit above the dock, Home returns to page 1,
   and pages can be turned off in Settings for the old single
   scrolling home. Tap an app to launch it.
+- **Home-page widgets** (`HomeWidgets.kt`) — real Android app widgets
+  on the Folders page and custom pages (All apps stays a clean A–Z
+  list): tap "+ Widget" in a page header or long-press empty space →
+  "Add widget…", pick from a searchable list, approve the system
+  bind screen if asked, and finish the widget's own setup if it has
+  one. Widgets stack above the page grid (4 per page max); tap a
+  widget's ✎ handle to resize (width × height in cells) or remove
+  it. Placements persist across updates; a widget whose app is
+  uninstalled shows a removable placeholder.
 - **AI companion panel** — shows skill points (balance + lifetime), level,
   current evolution stage, progress to the next stage, and today's hint.
 - **Companion logic** (`Companion.kt`, `CompanionStore.kt`) — skill points,

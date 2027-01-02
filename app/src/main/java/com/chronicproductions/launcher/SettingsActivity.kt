@@ -719,7 +719,10 @@ class SettingsActivity : AppCompatActivity() {
                 (if (custom.isEmpty()) "" else
                     ", " + custom.joinToString(", ") { it.name }) +
                 ". Long-press an app or folder to pin it to a page; " +
-                "long-press empty space for page options. " +
+                "long-press empty space for page options, or tap " +
+                "\"+ Widget\" on a page to add a widget (Folders " +
+                "and custom pages; tap a widget's ✎ to resize or " +
+                "remove it). " +
                 "Start page: $startName. " +
                 "${2 + custom.size} of ${HomePages.MAX_PAGES} pages."
         } else {
