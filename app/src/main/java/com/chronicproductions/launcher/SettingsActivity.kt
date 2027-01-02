@@ -154,6 +154,10 @@ class SettingsActivity : AppCompatActivity() {
         // A stage crossed here unlocks its avatar button at once,
         // not only after leaving and re-entering Settings.
         refreshAvatars()
+        // A drop rolled here must show as owned in the collection
+        // at once — the toast says "Equip it in Look collection
+        // below", but it still showed as locked until re-entry.
+        refreshCollection()
         return when {
             bonus > 0 ->
                 "$feedback Evolved into ${store.stage().name}! (+$bonus SP bonus)$dropText"
@@ -203,7 +207,22 @@ class SettingsActivity : AppCompatActivity() {
         refreshFolders()
         refreshPages()
         refreshAvatars()
-        pendingUpdateResult?.let { pendingUpdateResult = null; showUpdateResult(it) }
+        pendingUpdateResult?.let {
+            pendingUpdateResult = null
+            // Home may have prompted (and snoozed) this same
+            // update while Settings was paused; don't show the
+            // dialog a second time. The status line still
+            // updates via showUpdateResult's non-dialog paths —
+            // for an update result, just refresh the status.
+            if (it.update != null && UpdateChecker.promptedToday(this)) {
+                findViewById<TextView>(R.id.updateStatus).text =
+                    "Update available: ${it.update.tag}"
+                findViewById<Button>(R.id.checkUpdatesButton)
+                    .isEnabled = true
+            } else {
+                showUpdateResult(it)
+            }
+        }
     }
 
     private fun showUpdateResult(result: UpdateChecker.Result) {
@@ -222,6 +241,10 @@ class SettingsActivity : AppCompatActivity() {
             status.text = "Version ${UpdateChecker.currentVersion(this)} — up to date"
         } else {
             status.text = "Update available: ${update.tag}"
+            // Mark at show time, like the home prompt: tapping
+            // Download, Back, or outside used to leave today
+            // unmarked, so home re-prompted the same update.
+            UpdateChecker.markPrompted(this)
             AlertDialog.Builder(this)
                 .setTitle("Update available")
                 .setMessage(
@@ -230,12 +253,17 @@ class SettingsActivity : AppCompatActivity() {
                         "level and folders stay."
                 )
                 .setPositiveButton("Download") { _, _ ->
-                    UpdateChecker.openDownload(this, update)
+                    if (!UpdateChecker.openDownload(this, update)) {
+                        Toast.makeText(
+                            this,
+                            "Couldn't open the download — no browser " +
+                                "found. Get it from the GitHub releases " +
+                                "page instead.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
                 }
-                .setNegativeButton("Later") { _, _ ->
-                    // Snooze today on the home screen too.
-                    UpdateChecker.markPrompted(this)
-                }
+                .setNegativeButton("Later", null)
                 .show()
         }
     }
@@ -270,6 +298,11 @@ class SettingsActivity : AppCompatActivity() {
             nextStage != null ->
                 "Next evolution: ${nextStage.name} at Level ${nextStage.level} " +
                     "(${Companion.spToNextStage(store.lifetimeSp)} SP to go)."
+            // Final stage reached but a perk still ahead (e.g.
+            // Zenith at 80, perk at 85): status used to be blank.
+            nextPerk != null ->
+                "Next perk: ${nextPerk.name} at Level ${nextPerk.level} — " +
+                    nextPerk.description
             else -> ""
         }
 
@@ -363,6 +396,8 @@ class SettingsActivity : AppCompatActivity() {
                 Toast.LENGTH_SHORT
             ).show()
             refreshShop()
+            // The collection's "· equipped" marker moves with it.
+            refreshCollection()
         }
     }
 
@@ -382,8 +417,17 @@ class SettingsActivity : AppCompatActivity() {
             val variants = DailyBackgrounds.VARIANTS
             // First entry clears the fixed pick, so the look's own
             // background is reachable again after picking a fixed one.
-            val labels = listOf("Use my look's background") +
-                variants.map { it.name }
+            val currentBg = if (store.dailyBackgroundEnabled) {
+                "Daily rotating background"
+            } else {
+                store.fixedBackgroundId?.let { id ->
+                    variants.firstOrNull { it.id == id }?.name
+                } ?: "Use my look's background"
+            }
+            val labels = (listOf("Use my look's background") +
+                variants.map { it.name }).map {
+                it + if (it == currentBg) " (current)" else ""
+            }
             AlertDialog.Builder(this)
                 .setTitle("Fixed background")
                 .setItems(labels.toTypedArray()) { _, which ->
@@ -398,7 +442,7 @@ class SettingsActivity : AppCompatActivity() {
                             "Background: your look's background" +
                                 if (changed) " " +
                                     earnCustomization("background") else "",
-                            Toast.LENGTH_SHORT
+                            Toast.LENGTH_LONG
                         ).show()
                     } else {
                         val variant = variants[which - 1]
@@ -412,7 +456,7 @@ class SettingsActivity : AppCompatActivity() {
                             "Background: ${variant.name}" +
                                 if (changed) " " +
                                     earnCustomization("background") else "",
-                            Toast.LENGTH_SHORT
+                            Toast.LENGTH_LONG
                         ).show()
                     }
                     refreshShop()
@@ -431,7 +475,12 @@ class SettingsActivity : AppCompatActivity() {
                 .setItems(
                     looks.map {
                         val rarity = it.rarityLabel?.let { r -> " ($r)" } ?: ""
-                        "${it.name}$rarity — ${it.description}"
+                        val current = if (it.id == store.currentLookId) {
+                            " (current)"
+                        } else {
+                            ""
+                        }
+                        "${it.name}$rarity$current — ${it.description}"
                     }.toTypedArray()
                 ) { _, which ->
                     val changed = store.currentLookId != looks[which].id
@@ -451,7 +500,7 @@ class SettingsActivity : AppCompatActivity() {
                     }
                     Toast.makeText(
                         this, "Look: ${looks[which].name}$earnText",
-                        Toast.LENGTH_SHORT
+                        Toast.LENGTH_LONG
                     ).show()
                     if (changed) refreshCollection()
                     refreshShop()
@@ -506,7 +555,13 @@ class SettingsActivity : AppCompatActivity() {
                                 "at check-in, level-ups, and evolutions",
                             Toast.LENGTH_SHORT
                         ).show()
-                    } else if (!equipped) {
+                    } else if (equipped) {
+                        Toast.makeText(
+                            this@SettingsActivity,
+                            "${series.name} is already equipped",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } else {
                         store.setLook(series.id)
                         // Same bonus/drop-roll processing as every
                         // other earn: crossing a level/stage here
@@ -577,6 +632,10 @@ class SettingsActivity : AppCompatActivity() {
                                 ).show()
                                 refreshFolders()
                                 refreshShop()
+                                // Deleting cleans the folder's page
+                                // pins in the store; the page
+                                // buttons' pinned counts follow.
+                                refreshPages()
                             }
                         }
                         .setNegativeButton("Cancel", null)
@@ -615,7 +674,7 @@ class SettingsActivity : AppCompatActivity() {
                     Toast.makeText(
                         this, "Folder renamed " +
                             earnCustomization("rename:${folder.id}"),
-                        Toast.LENGTH_SHORT
+                        Toast.LENGTH_LONG
                     ).show()
                     dialog.dismiss()
                     refreshFolders()
@@ -625,9 +684,20 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun showFolderColorDialog(folder: Folders.Folder) {
-        val colors = Folders.NEW_FOLDER_COLORS +
-            Folders.DEFAULTS.map { it.colorHex }
-        val labels = colors.map { "● $it" }.toTypedArray()
+        val colors = (Folders.NEW_FOLDER_COLORS +
+            Folders.DEFAULTS.map { it.colorHex }).distinct()
+        // Colored dot per entry (like the folder list): plain
+        // hex codes forced picking a color by reading hex.
+        val labels = colors.map { hex ->
+            val label = "● $hex" +
+                if (hex == folder.colorHex) " (current)" else ""
+            SpannableString(label).apply {
+                setSpan(
+                    ForegroundColorSpan(Color.parseColor(hex)),
+                    0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            }
+        }.toTypedArray<CharSequence>()
         AlertDialog.Builder(this)
             .setTitle("${folder.name} color")
             .setItems(labels) { _, which ->
@@ -638,6 +708,12 @@ class SettingsActivity : AppCompatActivity() {
                         "Folder color changed " + earnCustomization(
                             "folder-color:${folder.id}"
                         ),
+                        Toast.LENGTH_LONG
+                    ).show()
+                } else {
+                    Toast.makeText(
+                        this@SettingsActivity,
+                        "That's already ${folder.name}'s color",
                         Toast.LENGTH_SHORT
                     ).show()
                 }
@@ -676,7 +752,7 @@ class SettingsActivity : AppCompatActivity() {
                     Toast.makeText(
                         this, "Folder created " +
                             earnCustomization("folder-create"),
-                        Toast.LENGTH_SHORT
+                        Toast.LENGTH_LONG
                     ).show()
                     dialog.dismiss()
                     refreshFolders()
@@ -782,6 +858,13 @@ class SettingsActivity : AppCompatActivity() {
                 it.id != exceptId && it.name.equals(name, ignoreCase = true)
             }
 
+    /** Smallest "Page N" (N >= 3) not already taken. */
+    private fun defaultPageName(): String {
+        var n = 3
+        while (pageNameTaken("Page $n")) n++
+        return "Page $n"
+    }
+
     private fun showAddPageDialog() {
         if (store.customPages().size >= HomePages.MAX_CUSTOM_PAGES) {
             Toast.makeText(
@@ -793,7 +876,7 @@ class SettingsActivity : AppCompatActivity() {
         }
         val input = EditText(this).apply {
             hint = "Page name"
-            setText("Page ${store.customPages().size + 3}")
+            setText(defaultPageName())
             selectAll()
         }
         val dialog = AlertDialog.Builder(this)
@@ -830,7 +913,7 @@ class SettingsActivity : AppCompatActivity() {
                             this,
                             "Page created: ${page.name} " +
                                 earnCustomization("page-add"),
-                            Toast.LENGTH_SHORT
+                            Toast.LENGTH_LONG
                         ).show()
                     }
                     dialog.dismiss()
@@ -881,8 +964,11 @@ class SettingsActivity : AppCompatActivity() {
         if (store.moveCustomPage(page.id, delta)) {
             Toast.makeText(
                 this,
-                "Page moved " + earnCustomization("page-move:${page.id}"),
-                Toast.LENGTH_SHORT
+                // Flat key, not page-id-keyed: page ids are
+                // timestamps, so delete+recreate minted a fresh
+                // earn key and farmed the daily cap.
+                "Page moved " + earnCustomization("page-move"),
+                Toast.LENGTH_LONG
             ).show()
             refreshPages()
         }
@@ -912,8 +998,8 @@ class SettingsActivity : AppCompatActivity() {
                     Toast.makeText(
                         this,
                         "Page renamed " +
-                            earnCustomization("page-rename:${page.id}"),
-                        Toast.LENGTH_SHORT
+                            earnCustomization("page-rename"),
+                        Toast.LENGTH_LONG
                     ).show()
                     dialog.dismiss()
                     refreshPages()
@@ -1106,7 +1192,9 @@ class SettingsActivity : AppCompatActivity() {
         }
         if (hintsContainer.childCount == 0) {
             val view = TextView(this).apply {
-                text = "No new hints right now — your companion will have one tomorrow."
+                // Hints are level-based, not daily: promising one
+                // tomorrow was false when all are applied/dismissed.
+                text = "No new hints right now — more unlock as you level up."
                 setTextColor(getColor(R.color.text_secondary))
                 textSize = 14f
             }

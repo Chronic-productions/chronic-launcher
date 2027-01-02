@@ -70,6 +70,12 @@ object HomePages {
             if (parts.size < 2) continue
             val id = parts[0].trim()
             if (!id.matches(Regex("[A-Za-z0-9_-]+"))) continue
+            // Reserved fixed-page keys would duplicate a page key:
+            // both positions share one cached container and one
+            // page renders blank. Generated ids are always page-… .
+            if (id == KEY_HOME || id == KEY_ALL_APPS ||
+                id == KEY_LEGACY
+            ) continue
             if (!seenIds.add(id)) continue
             val name = cleanName(parts[1]).ifEmpty { "Page" }
             val items = if (parts.size >= 3) {

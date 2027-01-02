@@ -105,8 +105,14 @@ object Suggestions {
         // Dismissed means dismissed: only remembering the single
         // last-shown ID let a rejected suggestion return as soon
         // as another one overwrote it.
+        // Info-only streak/recap are exempt from the lastId
+        // filter too: dismissing one set lastId to its stable id
+        // and blocked it on every future due day, since plain
+        // hints never overwrite lastId. The shown-date stamp in
+        // markSuggestionShown still prevents same-day re-shows.
         return candidates.firstOrNull {
-            it.id !in applied && it.id !in dismissed && it.id != lastId
+            it.id !in applied && it.id !in dismissed &&
+                (it.action is Action.None || it.id != lastId)
         } ?: fallbackHint(store, level, today, applied + dismissed, lastId)
     }
 

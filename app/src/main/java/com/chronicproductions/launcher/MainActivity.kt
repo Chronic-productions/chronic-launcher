@@ -17,7 +17,9 @@ import android.os.SystemClock
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
+import android.view.GestureDetector
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.text.Editable
@@ -47,6 +49,7 @@ import java.time.LocalDate
 private const val WIDGET_HOST_ID = 1024
 private const val REQUEST_BIND_WIDGET = 4101
 private const val REQUEST_CONFIGURE_WIDGET = 4102
+private const val STATE_PAGE_KEY = "current_page_key"
 
 /**
  * Home screen: app grid, dock, and the AI companion panel.
@@ -115,6 +118,10 @@ class MainActivity : AppCompatActivity() {
     private val pageTitles = mutableMapOf<String, TextView>()
     private val pageEmptyHints = mutableMapOf<String, TextView>()
     private var currentPage: Int = 0
+    // Identity of the current page, not just its index: moving
+    // or deleting a page in Settings used to land JP on
+    // whatever page inherited the old index.
+    private var currentPageKey: String? = null
     private var initialPagePending: Boolean = true
     // Android app widgets on home/custom pages (not All apps,
     // which stays a clean A-Z list). Host views are cached by
@@ -129,6 +136,9 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Recreation (font size, theme, multi-window) returns to
+        // the page JP was on, not the start page.
+        currentPageKey = savedInstanceState?.getString(STATE_PAGE_KEY)
         setContentView(R.layout.activity_main)
         store = CompanionStore(this)
         appWidgetManager = AppWidgetManager.getInstance(this)
@@ -260,7 +270,14 @@ class MainActivity : AppCompatActivity() {
         dialogStack.add(dialog)
         dialog.setOnDismissListener {
             dialogStack.remove(dialog)
-            if (!dismissingAllDialogs) onDismiss?.invoke()
+            if (!dismissingAllDialogs) {
+                onDismiss?.invoke()
+                // A drop earned inside an item-list dialog queues
+                // while that dialog is still current; when it
+                // dismisses, show the drop now instead of waiting
+                // for the next resume/refresh.
+                if (dialogStack.isEmpty()) showNextDrop()
+            }
         }
     }
 
@@ -290,6 +307,11 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_PAGE_KEY, currentPageKey)
+    }
+
     /** Once-a-day update check; prompts only when a newer release exists. */
     private fun checkForUpdate() {
         if (updateCheckInFlight) return
@@ -313,6 +335,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun showUpdatePrompt(update: UpdateChecker.Update) {
         if (updatePromptedOn == LocalDate.now().toString()) return
+        // A pending prompt must not override a "Later" tapped in
+        // Settings while this check was in flight.
+        if (UpdateChecker.promptedToday(this)) return
         if (isFinishing || isDestroyed) return
         updatePromptedOn = LocalDate.now().toString()
         UpdateChecker.markPrompted(this)
@@ -325,7 +350,15 @@ class MainActivity : AppCompatActivity() {
                     "your level and folders stay."
             )
             .setPositiveButton("Download") { _, _ ->
-                UpdateChecker.openDownload(this, update)
+                if (!UpdateChecker.openDownload(this, update)) {
+                    Toast.makeText(
+                        this,
+                        "Couldn't open the download — no browser " +
+                            "found. Get it from the GitHub releases " +
+                            "page instead.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
             }
             .setNegativeButton("Later", null)
             .showTracked()
@@ -475,6 +508,7 @@ class MainActivity : AppCompatActivity() {
                     position != currentPage
                 ) {
                     currentPage = position
+                    currentPageKey = pageKeys.getOrNull(position)
                     updatePageDots()
                 }
             }
@@ -530,6 +564,7 @@ class MainActivity : AppCompatActivity() {
         if (pageKeys.isEmpty()) return
         val target = index.coerceIn(0, pageKeys.lastIndex)
         currentPage = target
+        currentPageKey = pageKeys.getOrNull(target)
         updatePageDots()
         if (smooth) {
             pager.smoothScrollToPosition(target)
@@ -667,7 +702,32 @@ class MainActivity : AppCompatActivity() {
             }
         }
         container.setOnLongClickListener(pageLongClick)
-        grid.setOnLongClickListener(pageLongClick)
+        // RecyclerView consumes touches without running the View
+        // long-press machinery, so grid.setOnLongClickListener
+        // was dead code and long-pressing empty grid space (most
+        // of the page) did nothing. Detect the long-press on
+        // touches that miss every item instead; item touches
+        // keep their own long-press options.
+        val longPressDetector = GestureDetector(
+            this,
+            object : GestureDetector.SimpleOnGestureListener() {
+                override fun onLongPress(e: MotionEvent) {
+                    if (grid.findChildViewUnder(e.x, e.y) == null) {
+                        pageLongClick.onLongClick(grid)
+                    }
+                }
+            }
+        )
+        grid.addOnItemTouchListener(
+            object : RecyclerView.SimpleOnItemTouchListener() {
+                override fun onInterceptTouchEvent(
+                    rv: RecyclerView, e: MotionEvent
+                ): Boolean {
+                    longPressDetector.onTouchEvent(e)
+                    return false
+                }
+            }
+        )
         pageContainers[key] = container
         return container
     }
@@ -704,6 +764,13 @@ class MainActivity : AppCompatActivity() {
         val loose = apps.filter {
             assignments[it.activityInfo.packageName] !in knownFolderIds
         }
+        // Dead page pins (uninstalled app, deleted folder) are
+        // pruned like dead dock pins: they rendered nothing,
+        // could not be removed, and Settings still counted them.
+        store.pruneDeadPagePins(
+            apps.map { it.activityInfo.packageName }.toSet(),
+            knownFolderIds
+        )
         val enabled = store.homePagesEnabled
         val customPages = if (enabled) store.customPages() else emptyList()
         val keys = if (enabled) {
@@ -831,10 +898,24 @@ class MainActivity : AppCompatActivity() {
 
         if (initialPagePending) {
             initialPagePending = false
+            // Restored page (recreation) wins over the start page.
+            val restoredIndex = currentPageKey?.let { keys.indexOf(it) }
+                ?: -1
             val startIndex = keys.indexOf(store.homeStartPageKey)
-            currentPage = if (startIndex >= 0) startIndex else 0
+            currentPage = when {
+                restoredIndex >= 0 -> restoredIndex
+                startIndex >= 0 -> startIndex
+                else -> 0
+            }
+        } else if (structureChanged) {
+            // Follow the page JP was on across moves/deletes
+            // made in Settings; fall back to the old index
+            // (coerced below) when that page is gone.
+            val keyIndex = currentPageKey?.let { keys.indexOf(it) } ?: -1
+            if (keyIndex >= 0) currentPage = keyIndex
         }
         currentPage = currentPage.coerceIn(0, keys.lastIndex)
+        currentPageKey = keys.getOrNull(currentPage)
         if (structureChanged) {
             pager.adapter?.notifyDataSetChanged()
             val target = currentPage
@@ -862,12 +943,26 @@ class MainActivity : AppCompatActivity() {
         val pinned = store.isDockPinned(pkg)
         options.add(
             (if (pinned) "Unpin from dock" else "Pin to dock") to {
+                // A full dock silently evicted its oldest pin;
+                // name it, like the dock suggestion already does.
+                val evicted = if (!pinned &&
+                    store.dockPins().size >= 4
+                ) {
+                    store.dockPins().lastOrNull()
+                } else {
+                    null
+                }
                 if (pinned) store.removeDockPin(pkg) else store.pinToDock(pkg)
                 Toast.makeText(
                     this,
-                    if (pinned) "$label unpinned from dock"
-                    else "$label pinned to dock",
-                    Toast.LENGTH_SHORT
+                    when {
+                        pinned -> "$label unpinned from dock"
+                        evicted != null && evicted != pkg ->
+                            "$label pinned to dock — your oldest pin " +
+                                "dropped off"
+                        else -> "$label pinned to dock"
+                    },
+                    Toast.LENGTH_LONG
                 ).show()
                 setupDock()
                 refreshCompanionPanel()
@@ -929,7 +1024,7 @@ class MainActivity : AppCompatActivity() {
                     this,
                     "$label pinned to ${page.name} " +
                         earnCustomizationOnce("page-pin:$item"),
-                    Toast.LENGTH_SHORT
+                    Toast.LENGTH_LONG
                 ).show()
                 announceProgress(lifetimeBefore)
                 setupAppGrid()
@@ -958,7 +1053,7 @@ class MainActivity : AppCompatActivity() {
         }
         val input = EditText(this).apply {
             hint = "Page name"
-            setText("Page ${store.customPages().size + 3}")
+            setText(defaultPageName())
             selectAll()
         }
         val dialog = AlertDialog.Builder(this)
@@ -1014,6 +1109,13 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Smallest "Page N" (N >= 3) not already taken. */
+    private fun defaultPageName(): String {
+        var n = 3
+        while (pageNameTaken("Page $n")) n++
+        return "Page $n"
+    }
+
     private fun pageNameTaken(name: String, exceptId: String? = null): Boolean =
         name.equals("Folders", ignoreCase = true) ||
             name.equals("All apps", ignoreCase = true) ||
@@ -1063,8 +1165,10 @@ class MainActivity : AppCompatActivity() {
         if (!store.moveCustomPage(pageId, delta)) return
         Toast.makeText(
             this,
-            "Page moved " + earnCustomizationOnce("page-move:$pageId"),
-            Toast.LENGTH_SHORT
+            // Flat key: page ids are timestamps, so delete+
+            // recreate minted a fresh earn key (SP farm).
+            "Page moved " + earnCustomizationOnce("page-move"),
+            Toast.LENGTH_LONG
         ).show()
         announceProgress(lifetimeBefore)
         setupAppGrid()
@@ -1098,8 +1202,8 @@ class MainActivity : AppCompatActivity() {
                     Toast.makeText(
                         this,
                         "Page renamed " +
-                            earnCustomizationOnce("page-rename:${page.id}"),
-                        Toast.LENGTH_SHORT
+                            earnCustomizationOnce("page-rename"),
+                        Toast.LENGTH_LONG
                     ).show()
                     dialog.dismiss()
                     announceProgress(lifetimeBefore)
@@ -1231,7 +1335,7 @@ class MainActivity : AppCompatActivity() {
                     )
                 Toast.makeText(
                     this, "$label → ${folders[which].name} $feedback",
-                    Toast.LENGTH_SHORT
+                    Toast.LENGTH_LONG
                 ).show()
                 announceProgress(lifetimeBefore)
                 setupAppGrid()
@@ -1301,7 +1405,7 @@ class MainActivity : AppCompatActivity() {
                     Toast.makeText(
                         this, "Folder renamed " +
                             earnCustomizationOnce("rename:${folder.id}"),
-                        Toast.LENGTH_SHORT
+                        Toast.LENGTH_LONG
                     ).show()
                     dialog.dismiss()
                     announceProgress(lifetimeBefore)
@@ -1342,7 +1446,7 @@ class MainActivity : AppCompatActivity() {
                     Toast.makeText(
                         this, "Folder created " +
                             earnCustomizationOnce("folder-create"),
-                        Toast.LENGTH_SHORT
+                        Toast.LENGTH_LONG
                     ).show()
                     dialog.dismiss()
                     announceProgress(lifetimeBefore)
@@ -1640,7 +1744,11 @@ class MainActivity : AppCompatActivity() {
         val accent = Color.parseColor(look.accentHex)
         panelView.findViewById<ProgressBar>(R.id.stageProgress).progressTintList =
             ColorStateList.valueOf(accent)
-        panelView.findViewById<TextView>(R.id.spBalance).setTextColor(accent)
+        // Lifted accent, like app labels: the darkest drop-look
+        // accents (Blood Moon, Velvet Noir) were ~2.5:1 on the
+        // near-black panel as raw accent text.
+        panelView.findViewById<TextView>(R.id.spBalance)
+            .setTextColor(AppAdapter.labelColor(look))
 
         val banner = panelView.findViewById<TextView>(R.id.rotationBanner)
         if (store.rotatedToday()) {
@@ -2474,7 +2582,7 @@ class MainActivity : AppCompatActivity() {
             this,
             "$label widget added " +
                 earnCustomizationOnce("widget-add:${pending.provider}"),
-            Toast.LENGTH_SHORT
+            Toast.LENGTH_LONG
         ).show()
         announceProgress(lifetimeBefore)
         widgetAreaSignatures.clear()

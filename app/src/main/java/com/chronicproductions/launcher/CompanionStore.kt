@@ -367,9 +367,21 @@ class CompanionStore(context: Context) {
 
     fun currentLook(): ThemeRotation.LookTheme = ThemeRotation.lookFor(currentLookId)
 
-    /** True if the companion auto-rotated the look today (banner). */
-    fun rotatedToday(today: LocalDate = LocalDate.now()): Boolean =
-        prefs.getString(KEY_LAST_AUTO_ROTATION_DATE, null) == today.toString()
+    /**
+     * True if the companion auto-rotated the look today AND that
+     * look is still current (banner). Without the look check, a
+     * manual pick later the same day got announced as the
+     * companion's switch. Records from before the look id was
+     * stored have no id; those keep the old date-only behavior
+     * for that one day.
+     */
+    fun rotatedToday(today: LocalDate = LocalDate.now()): Boolean {
+        if (prefs.getString(KEY_LAST_AUTO_ROTATION_DATE, null) !=
+            today.toString()
+        ) return false
+        val rotatedTo = prefs.getString(KEY_LAST_AUTO_ROTATION_LOOK, null)
+        return rotatedTo == null || rotatedTo == currentLookId
+    }
 
     /**
      * Rotate to the next look if it is due. Free — rotation never costs SP.
@@ -404,6 +416,7 @@ class CompanionStore(context: Context) {
             .putString(KEY_LAST_ROTATION_DATE, today.toString())
         if (autoRotated) {
             editor.putString(KEY_LAST_AUTO_ROTATION_DATE, today.toString())
+            editor.putString(KEY_LAST_AUTO_ROTATION_LOOK, lookId)
         }
         editor.apply()
     }
@@ -657,22 +670,33 @@ class CompanionStore(context: Context) {
         }
         hours[bucket] = (hours[bucket] ?: 0) + 1
 
-        // Decay once 200 launches are recorded, so old habits fade.
-        if (apps.values.sum() > 200) {
+        // Decay every 200 recorded launches, so old habits fade.
+        // A persisted counter, not the retained map's sum: once
+        // the map was trimmed, its sum stopped growing when JP
+        // stopped launching the incumbents, decay never fired
+        // again, and no new app could ever break in.
+        var launchesSinceDecay =
+            prefs.getInt(KEY_USAGE_LAUNCHES_SINCE_DECAY, 0) + 1
+        if (launchesSinceDecay >= 200) {
             decayCounts(apps)
             decayCounts(morning)
             decayCounts(hours)
+            launchesSinceDecay = 0
         }
-        // Keep only the 10 most-launched apps overall, and the
-        // morning counts' own top 10: trimming morning to the
-        // overall top 10 could erase the real morning app just
-        // because other apps dominate the rest of the day.
-        val trimmed = apps.entries.sortedByDescending { it.value }.take(10)
+        // Keep a wide pool (50), not just the top 10 the
+        // suggestions read: trimming to 10 on every launch meant
+        // a new app entered at count 1, ranked below the
+        // incumbents, and was trimmed before its count could
+        // ever accumulate — topApps froze to old habits forever.
+        // Morning keeps its own pool for the same reason (the
+        // real morning app must not be erased by all-day apps).
+        val trimmed = apps.entries.sortedByDescending { it.value }.take(50)
             .associate { it.key to it.value }
         val morningTrimmed = morning.entries
-            .sortedByDescending { it.value }.take(10)
+            .sortedByDescending { it.value }.take(50)
             .associate { it.key to it.value }
         prefs.edit()
+            .putInt(KEY_USAGE_LAUNCHES_SINCE_DECAY, launchesSinceDecay)
             .putString(KEY_USAGE_APPS, encodeCountMap(trimmed))
             .putString(
                 KEY_USAGE_LABELS,
@@ -984,6 +1008,32 @@ class CompanionStore(context: Context) {
         return true
     }
 
+    /**
+     * Drop page pins for apps/folders that no longer exist.
+     * Dead pins rendered nothing and could not be removed (the
+     * remove option lives on the pin's tile), yet Settings still
+     * counted them. Same tradeoff as pruneDockPins: a
+     * temporarily disabled app loses its pin.
+     */
+    fun pruneDeadPagePins(
+        installedPackages: Set<String>,
+        folderIds: Set<String>
+    ) {
+        val pages = customPages()
+        val pruned = pages.map { page ->
+            page.copy(items = page.items.filter { item ->
+                when {
+                    item.startsWith("app:") ->
+                        item.removePrefix("app:") in installedPackages
+                    item.startsWith("folder:") ->
+                        item.removePrefix("folder:") in folderIds
+                    else -> false
+                }
+            })
+        }
+        if (pruned != pages) saveCustomPages(pruned)
+    }
+
     // --- Home-page widgets ---
     // Placements only (page, AppWidgetHost id, provider, size);
     // MainActivity owns the host and deletes ids it removes.
@@ -1218,6 +1268,7 @@ class CompanionStore(context: Context) {
         private const val KEY_GOLD_DEFAULT_APPLIED = "gold_default_applied"
         private const val KEY_LAST_ROTATION_DATE = "last_rotation_date"
         private const val KEY_LAST_AUTO_ROTATION_DATE = "last_auto_rotation_date"
+        private const val KEY_LAST_AUTO_ROTATION_LOOK = "last_auto_rotation_look"
         private const val KEY_DAILY_BG_ENABLED = "daily_bg_enabled"
         private const val KEY_FIXED_BG_ID = "fixed_bg_id"
         private const val KEY_STAGE_AVATARS = "stage_avatars"
@@ -1232,6 +1283,8 @@ class CompanionStore(context: Context) {
         private const val KEY_USAGE_LABELS = "usage_labels"
         private const val KEY_USAGE_MORNING = "usage_morning"
         private const val KEY_USAGE_HOURS = "usage_hours"
+        private const val KEY_USAGE_LAUNCHES_SINCE_DECAY =
+            "usage_launches_since_decay"
         private const val KEY_DOCK_PINS = "dock_pins"
         private const val KEY_APPLIED_SUGGESTIONS = "applied_suggestions"
         private const val KEY_LAST_SUGGESTION_ID = "last_suggestion_id"

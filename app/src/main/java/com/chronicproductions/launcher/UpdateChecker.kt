@@ -192,14 +192,20 @@ object UpdateChecker {
         return best to newerWithoutApk
     }
 
-    /** Open the APK download in the browser (Android installs from there). */
-    fun openDownload(context: Context, update: Update) {
+    /**
+     * Open the APK download in the browser (Android installs
+     * from there). False when nothing could open it, so the
+     * caller can say so instead of Download doing nothing.
+     */
+    fun openDownload(context: Context, update: Update): Boolean {
         val url = update.apkUrl.ifEmpty { update.releaseUrl }
-        if (url.isEmpty()) return
-        try {
+        if (url.isEmpty()) return false
+        return try {
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            true
         } catch (e: Exception) {
             // No browser available; nothing safe to fall back to.
+            false
         }
     }
 }

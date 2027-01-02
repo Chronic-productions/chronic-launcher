@@ -129,7 +129,11 @@ object ThemeRotation {
      */
     fun nextLook(currentId: String?, pool: List<LookTheme> = LOOKS): LookTheme {
         val looks = pool.ifEmpty { LOOKS }
-        val index = looks.indexOfFirst { it.id == currentId }.coerceAtLeast(0)
+        val index = looks.indexOfFirst { it.id == currentId }
+        // Unknown current id (e.g. a drop look no longer owned):
+        // start the cycle at the first look instead of treating
+        // it as index 0 and skipping straight to the second.
+        if (index < 0) return looks.first()
         return looks[(index + 1) % looks.size]
     }
 
