@@ -34,11 +34,16 @@
     <string name="folders_heading">Folders</string>
     <string name="folders_status">Tap a folder to rename it or change its color. Long-press apps on the home screen to move them; your companion suggests placements there.</string>
     <string name="avatars_heading">Companion avatars</string>
-    <string name="avatars_status">Each evolution stage has its own detailed avatar. It auto-applies when you reach the stage; tap a stage to change its style and color.</string>
+    <string name="avatars_status">Each evolution stage has its own detailed avatar. It auto-applies when you reach the stage; tap a stage to customize its colors, eyes, wings, accessory, aura and more.</string>
     <string name="support_heading">Support / Donate</string>
     <string name="support_status">Chronic Launcher is free. If it made your phone cooler, you can tip the developer on Chime: $chronicup. Tap to copy the $ChimeSign, then paste it into Pay in the Chime app.</string>
     <string name="support_button">Copy $chronicup on Chime</string>
     <string name="contact_status">Questions, bugs, or ideas? Email jpkosinski004@gmail.com.</string>
     <string name="contact_button">Email jpkosinski004@gmail.com</string>
     <string name="back">Back</string>
+    <string name="customize_avatar_title">Customize avatar</string>
+    <string name="customize_avatar_preview">Avatar preview</string>
+    <string name="customize_apply">Apply</string>
+    <string name="customize_cancel">Cancel</string>
+    <string name="customize_reset">Reset</string>
 </resources>

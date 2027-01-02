@@ -38,6 +38,12 @@
         </activity>
 
         <activity
+            android:name=".AvatarCustomizeActivity"
+            android:exported="false"
+            android:label="@string/customize_avatar_title"
+            android:screenOrientation="portrait" />
+
+        <activity
             android:name=".SettingsActivity"
             android:exported="false"
             android:launchMode="singleTop"

@@ -658,7 +658,7 @@ class SettingsActivity : AppCompatActivity() {
 
     /**
      * Per-stage companion avatars: auto-applied default per stage,
-     * tap an unlocked stage to change style + color.
+     * tap an unlocked stage to customize it (live preview).
      */
     private fun refreshAvatars() {
         val container = findViewById<LinearLayout>(R.id.avatarsContainer)
@@ -671,7 +671,8 @@ class SettingsActivity : AppCompatActivity() {
                 text = if (unlocked) {
                     "${CompanionAvatars.styleFor(avatar.styleId).symbol} " +
                         "${stage.name} (Lv ${stage.level}) — " +
-                        CompanionAvatars.styleFor(avatar.styleId).name
+                        CompanionAvatars.styleFor(avatar.styleId).name +
+                        " · Customize"
                 } else {
                     "${stage.name} — locked, reach Level ${stage.level}"
                 }
@@ -689,47 +690,16 @@ class SettingsActivity : AppCompatActivity() {
                     setTextColor(getColor(R.color.text_primary))
                 }
                 isEnabled = unlocked
-                setOnClickListener { showAvatarStyleDialog(stage) }
+                setOnClickListener {
+                    startActivity(
+                        AvatarCustomizeActivity.intent(
+                            this@SettingsActivity, stage.name
+                        )
+                    )
+                }
             }
             container.addView(button)
         }
-    }
-
-    private fun showAvatarStyleDialog(stage: Companion.EvolutionStage) {
-        val styles = CompanionAvatars.STYLES
-        AlertDialog.Builder(this)
-            .setTitle("${stage.name} avatar style")
-            .setItems(styles.map { "${it.symbol}  ${it.name}" }.toTypedArray()) { _, which ->
-                showAvatarColorDialog(stage, styles[which].id)
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
-    private fun showAvatarColorDialog(stage: Companion.EvolutionStage, styleId: String) {
-        val colors = CompanionAvatars.COLORS
-        AlertDialog.Builder(this)
-            .setTitle("${stage.name} avatar color")
-            .setItems(colors.map { it.second }.toTypedArray()) { _, which ->
-                val current = store.avatarFor(stage.name)
-                val changed = current.styleId != styleId ||
-                    current.colorHex != colors[which].first
-                store.saveAvatar(
-                    stage.name,
-                    CompanionAvatars.Avatar(styleId, colors[which].first)
-                )
-                Toast.makeText(
-                    this,
-                    "${stage.name} avatar updated" +
-                        if (changed) " " + earnCustomization(
-                            "avatar:${stage.name}:$styleId:${colors[which].first}"
-                        ) else "",
-                    Toast.LENGTH_SHORT
-                ).show()
-                refreshAvatars()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
     }
 
     /**

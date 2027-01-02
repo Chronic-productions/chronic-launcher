@@ -791,6 +791,56 @@ class CompanionStore(context: Context) {
         prefs.edit().putString(KEY_STAGE_AVATARS, updated.joinToString(";")).apply()
     }
 
+    // --- Avatar customization (per stage, layered on style/color) ---
+    // Stored stageName -> AvatarCustomization.Customization.encode().
+    // No entry = migrated default from the saved style+color, so
+    // existing avatars render unchanged until JP customizes.
+
+    /**
+     * Premium avatar pack entitlement. Always false for now: there
+     * is no payment code yet ($0 rule). A future paid pack only has
+     * to set KEY_PREMIUM_AVATAR_PACK once billing verifies a
+     * purchase; every premium option in AvatarCustomization then
+     * unlocks with no other code change.
+     */
+    fun premiumAvatarPackUnlocked(): Boolean =
+        prefs.getBoolean(KEY_PREMIUM_AVATAR_PACK, false)
+
+    fun avatarCustomizationFor(stageName: String): AvatarCustomization.Customization {
+        val fallback = AvatarCustomization.defaultFor(stageName, avatarFor(stageName))
+        val saved = prefs.getString(KEY_AVATAR_CUSTOMIZATION, "") ?: ""
+        val entry = saved.split(";").firstOrNull { it.startsWith("$stageName=") }
+            ?.substringAfter("=")
+        val decoded = AvatarCustomization.decode(entry, fallback)
+        // Locked premium choices never render without entitlement
+        // (e.g. corrupt/legacy prefs); fall back per-field.
+        return if (premiumAvatarPackUnlocked()) decoded
+        else AvatarCustomization.withoutPremium(decoded, fallback)
+    }
+
+    fun saveAvatarCustomization(
+        stageName: String,
+        custom: AvatarCustomization.Customization
+    ) {
+        val existing = (prefs.getString(KEY_AVATAR_CUSTOMIZATION, "") ?: "")
+            .split(";").filter { it.isNotBlank() && !it.startsWith("$stageName=") }
+        val updated = existing + "$stageName=${custom.encode()}"
+        prefs.edit()
+            .putString(KEY_AVATAR_CUSTOMIZATION, updated.joinToString(";"))
+            .apply()
+        // Keep the legacy style/color in sync so older dialogs,
+        // labels, and a downgrade still show the right avatar.
+        val palette = AvatarCustomization.paletteFor(custom.paletteId)
+        saveAvatar(
+            stageName,
+            CompanionAvatars.Avatar(
+                custom.crestId,
+                if (custom.paletteId == "classic") custom.colorHex
+                else palette.primaryHex
+            )
+        )
+    }
+
     fun dismissFolderSuggestion(packageName: String) {
         prefs.edit().putStringSet(
             KEY_DISMISSED_FOLDER_SUGGESTIONS,
@@ -866,6 +916,8 @@ class CompanionStore(context: Context) {
         private const val KEY_DAILY_BG_ENABLED = "daily_bg_enabled"
         private const val KEY_FIXED_BG_ID = "fixed_bg_id"
         private const val KEY_STAGE_AVATARS = "stage_avatars"
+        private const val KEY_AVATAR_CUSTOMIZATION = "avatar_customization"
+        private const val KEY_PREMIUM_AVATAR_PACK = "premium_avatar_pack_unlocked"
         private const val KEY_FOLDER_ASSIGNMENTS = "folder_assignments"
         private const val KEY_CUSTOM_FOLDERS = "custom_folders"
         private const val KEY_DISMISSED_FOLDER_SUGGESTIONS = "dismissed_folder_suggestions"

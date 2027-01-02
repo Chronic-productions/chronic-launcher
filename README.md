@@ -34,7 +34,26 @@ and evolves as you use it. Dark, minimal style throughout.
 - **Detailed companion avatars** (`CompanionAvatarView.kt`) — each
   evolution stage is a code-drawn character (glowing body, eyes, aura,
   particles, wings/halo/flame hair/star crown/jets/crown), auto-applied
-  on evolution and changeable per stage (style + color).
+  on evolution.
+- **Avatar customization** (`AvatarCustomization.kt` +
+  `AvatarCustomizeActivity.kt`) — tap the avatar (or Settings →
+  Companion avatars) for a live-preview editor per stage: 16 free
+  color palettes + classic body colors, 7 eye styles, 5 mouths,
+  feather/flame/crystal wings, halo/crown/antenna/horns/bow/
+  headphones, glow/particle/ring/flame auras, blush, crest, and
+  background circle. Browsing is free; Apply saves and earns
+  customization SP once per exact look per day. Reset returns to the
+  stage default. Existing style+color choices migrate in unchanged.
+- **Premium-ready, no payments yet** — some options (Cosmic Dragon /
+  Infinity Shade / Supernova / Zenith Prime palettes, galaxy/spiral
+  eyes, fang grin, dragon/aurora wings, galaxy headphones, dragon
+  horns, cosmic crown, supernova/rainbow auras, infinity/dragon
+  crests, nebula background) are flagged `Tier.PREMIUM` in
+  `AvatarCustomization.kt` and shown locked ("Premium — coming
+  soon"). To sell a pack later: verify the purchase with whatever
+  billing JP chooses, then set the `premium_avatar_pack_unlocked`
+  preference — every premium option unlocks, no other code change.
+  Until then there is no store, checkout, or charge of any kind.
 - **Detailed icon tiles** — gradient tile, glow stroke, top shine and
   inner shadow around a duotone app glyph that stays recognizable.
 - **40 collectible drop look series** (`DropLooks.kt`) — Common 16,
@@ -247,7 +266,8 @@ Contact / Email button in the app's Settings).
 
 ## Out of scope for v1
 
-- Cloud sync, accounts, or payments.
+- Cloud sync, accounts, or payments (premium avatar options are
+  defined and locked, but nothing can be bought yet — see above).
 - Auto-applying anything except look rotation (rotation is the one
   automatic change, and it can be turned off in Settings).
 - Real font/icon packs (the shop unlocks placeholders; real packs come later).
