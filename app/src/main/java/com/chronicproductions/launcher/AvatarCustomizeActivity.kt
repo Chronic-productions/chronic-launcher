@@ -26,6 +26,9 @@ import androidx.appcompat.app.AppCompatActivity
  * cannot be equipped until a future paid pack sets the entitlement
  * flag. No purchase flow exists yet, on purpose ($0 rule).
  */
+// NOTE: this class has a companion object, which shadows the
+// top-level Companion object — references to it below must stay
+// fully qualified (com.chronicproductions.launcher.Companion).
 class AvatarCustomizeActivity : AppCompatActivity() {
 
     private lateinit var store: CompanionStore
@@ -46,12 +49,12 @@ class AvatarCustomizeActivity : AppCompatActivity() {
         // Recreation (rotation, process death) restores the stage
         // and every unsaved draft instead of discarding them.
         val restoredStage = savedInstanceState?.getString(STATE_STAGE)
-        stageName = Companion.STAGES.firstOrNull {
+        stageName = com.chronicproductions.launcher.Companion.STAGES.firstOrNull {
             it.name == (restoredStage ?: requested) &&
                 store.level() >= it.level
         }?.name ?: store.stage().name
         if (savedInstanceState != null) {
-            for (stage in Companion.STAGES) {
+            for (stage in com.chronicproductions.launcher.Companion.STAGES) {
                 if (store.level() < stage.level) continue
                 val encoded =
                     savedInstanceState.getString(STATE_DRAFT_PREFIX + stage.name)
@@ -98,7 +101,7 @@ class AvatarCustomizeActivity : AppCompatActivity() {
     private fun refresh() {
         val preview = findViewById<CompanionAvatarView>(R.id.customizePreview)
         preview.setAvatar(stageName, draft, store.currentLook().accent2Hex)
-        val stage = Companion.STAGES.first { it.name == stageName }
+        val stage = com.chronicproductions.launcher.Companion.STAGES.first { it.name == stageName }
         findViewById<TextView>(R.id.customizeStageLabel).text =
             "$stageName · Level ${stage.level} avatar"
         buildStageRow()
@@ -109,7 +112,7 @@ class AvatarCustomizeActivity : AppCompatActivity() {
         val row = findViewById<LinearLayout>(R.id.customizeStageRow)
         row.removeAllViews()
         val level = store.level()
-        for (stage in Companion.STAGES) {
+        for (stage in com.chronicproductions.launcher.Companion.STAGES) {
             val unlocked = level >= stage.level
             val button = Button(this).apply {
                 text = if (stage.name == stageName) "✓ ${stage.name}" else stage.name
@@ -325,7 +328,7 @@ class AvatarCustomizeActivity : AppCompatActivity() {
         // on screen: switching stages to tweak another avatar
         // used to silently discard those picks on Apply.
         val changedStages = mutableListOf<String>()
-        for (stage in Companion.STAGES) {
+        for (stage in com.chronicproductions.launcher.Companion.STAGES) {
             if (store.level() < stage.level) continue
             var toSave = drafts[stage.name] ?: continue
             // Belt and braces: locked premium can never be applied,
@@ -370,7 +373,7 @@ class AvatarCustomizeActivity : AppCompatActivity() {
      */
     private fun earnCustomization(stage: String): String {
         val levelBefore = store.level()
-        val requested = Companion.customizationSp(levelBefore)
+        val requested = com.chronicproductions.launcher.Companion.customizationSp(levelBefore)
         val earned = store.earnOnceToday("avatar-custom:$stage", requested)
         val feedback = if (earned == null) {
             "+0 SP — already earned for that today"
