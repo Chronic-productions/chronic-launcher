@@ -43,9 +43,35 @@ class AvatarCustomizeActivity : AppCompatActivity() {
         store = CompanionStore(this)
 
         val requested = intent.getStringExtra(EXTRA_STAGE)
+        // Recreation (rotation, process death) restores the stage
+        // and every unsaved draft instead of discarding them.
+        val restoredStage = savedInstanceState?.getString(STATE_STAGE)
         stageName = Companion.STAGES.firstOrNull {
-            it.name == requested && store.level() >= it.level
+            it.name == (restoredStage ?: requested) &&
+                store.level() >= it.level
         }?.name ?: store.stage().name
+        if (savedInstanceState != null) {
+            for (stage in Companion.STAGES) {
+                if (store.level() < stage.level) continue
+                val encoded =
+                    savedInstanceState.getString(STATE_DRAFT_PREFIX + stage.name)
+                        ?: continue
+                var restored = AvatarCustomization.decode(
+                    encoded, store.avatarCustomizationFor(stage.name)
+                )
+                if (!store.premiumAvatarPackUnlocked() &&
+                    restored.usesPremium()
+                ) {
+                    restored = AvatarCustomization.withoutPremium(
+                        restored,
+                        AvatarCustomization.defaultFor(
+                            stage.name, store.avatarFor(stage.name)
+                        )
+                    )
+                }
+                drafts[stage.name] = restored.normalized()
+            }
+        }
 
         findViewById<Button>(R.id.customizeCancelButton).setOnClickListener { finish() }
         findViewById<Button>(R.id.customizeResetButton).setOnClickListener {
@@ -59,6 +85,14 @@ class AvatarCustomizeActivity : AppCompatActivity() {
         }
         findViewById<Button>(R.id.customizeApplyButton).setOnClickListener { apply() }
         refresh()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_STAGE, stageName)
+        for ((stage, draft) in drafts) {
+            outState.putString(STATE_DRAFT_PREFIX + stage, draft.encode())
+        }
     }
 
     private fun refresh() {
@@ -139,7 +173,7 @@ class AvatarCustomizeActivity : AppCompatActivity() {
         val note = TextView(this).apply {
             text = "🔒 Premium options unlock with a paid pack later — " +
                 "everything else is free. Applying a new look earns " +
-                "customization SP (once per exact look per day)."
+                "customization SP (once per stage per day)."
             setTextColor(getColor(R.color.text_secondary))
             textSize = 13f
             setPadding(0, 16, 0, 24)
@@ -177,7 +211,7 @@ class AvatarCustomizeActivity : AppCompatActivity() {
             button.layoutParams = LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
             ).apply { setMargins(4, 4, 4, 4) }
-            button.minHeight = (52 * resources.displayMetrics.density).toInt()
+            button.minimumHeight = (52 * resources.displayMetrics.density).toInt()
             button.gravity = Gravity.CENTER
             row?.addView(button)
         }
@@ -287,61 +321,72 @@ class AvatarCustomizeActivity : AppCompatActivity() {
     }
 
     private fun apply() {
-        val saved = store.avatarCustomizationFor(stageName)
-        var toSave = draft
-        // Belt and braces: locked premium can never be applied,
-        // even if a draft somehow contains it.
-        if (!store.premiumAvatarPackUnlocked() && toSave.usesPremium()) {
-            toSave = AvatarCustomization.withoutPremium(
-                toSave,
-                AvatarCustomization.defaultFor(stageName, store.avatarFor(stageName))
-            )
+        // Apply every stage draft that changed, not just the one
+        // on screen: switching stages to tweak another avatar
+        // used to silently discard those picks on Apply.
+        val changedStages = mutableListOf<String>()
+        for (stage in Companion.STAGES) {
+            if (store.level() < stage.level) continue
+            var toSave = drafts[stage.name] ?: continue
+            // Belt and braces: locked premium can never be applied,
+            // even if a draft somehow contains it.
+            if (!store.premiumAvatarPackUnlocked() && toSave.usesPremium()) {
+                toSave = AvatarCustomization.withoutPremium(
+                    toSave,
+                    AvatarCustomization.defaultFor(
+                        stage.name, store.avatarFor(stage.name)
+                    )
+                )
+            }
+            // Normalized compare: the classic color does not count
+            // as a change while a palette is showing.
+            toSave = toSave.normalized()
+            if (toSave != store.avatarCustomizationFor(stage.name)) {
+                store.saveAvatarCustomization(stage.name, toSave)
+                changedStages.add(stage.name)
+            }
         }
-        if (toSave == saved) {
+        if (changedStages.isEmpty()) {
             Toast.makeText(this, "No changes to apply", Toast.LENGTH_SHORT).show()
             finish()
             return
         }
-        store.saveAvatarCustomization(stageName, toSave)
         Toast.makeText(
             this,
-            "$stageName avatar updated " + earnCustomization(toSave),
+            changedStages.joinToString("; ") { stage ->
+                "$stage avatar updated " + earnCustomization(stage)
+            },
             Toast.LENGTH_LONG
         ).show()
         finish()
     }
 
     /**
-     * Customization SP for applying, once per exact look per day
-     * (anti-farm), daily cap respected, evolution bonus + drop
-     * roll reconciled like every other customization earn.
+     * Customization SP for applying one stage, once per stage
+     * per day (anti-farm: keyed by stage, not by the exact
+     * look, so touring looks cannot pay repeatedly), daily cap
+     * respected, evolution bonus + drop rolls reconciled like
+     * every other customization earn.
      */
-    private fun earnCustomization(
-        applied: AvatarCustomization.Customization
-    ): String {
+    private fun earnCustomization(stage: String): String {
         val levelBefore = store.level()
         val requested = Companion.customizationSp(levelBefore)
-        val earned = store.earnOnceToday(
-            "avatar-custom:$stageName:${applied.encode()}", requested
-        )
+        val earned = store.earnOnceToday("avatar-custom:$stage", requested)
         val feedback = if (earned == null) {
-            "+0 SP — already earned for that look today"
+            "+0 SP — already earned for that today"
         } else {
             store.awardFeedback(requested, earned)
         }
-        val bonus = store.reconcileEvolutionBonus()
-        val drop = when {
-            bonus > 0 -> store.rollForDrop(DropLooks.Trigger.EVOLUTION)
-            store.level() > levelBefore -> store.rollForDrop(DropLooks.Trigger.LEVEL_UP)
-            else -> null
-        }
-        val dropText = when {
-            drop?.series != null ->
-                " ✦ New look dropped: ${drop.series.name} " +
-                    "(${drop.series.rarity.label})! Equip it in Settings."
-            drop != null ->
+        val progress = store.reconcileProgress(levelBefore)
+        val bonus = progress.bonusSp
+        val dropText = progress.drops.joinToString("") { drop ->
+            val droppedSeries = drop.series
+            if (droppedSeries != null) {
+                " ✦ New look dropped: ${droppedSeries.name} " +
+                    "(${droppedSeries.rarity.label})! Equip it in Settings."
+            } else {
                 " Drop roll hit — collection complete, +${drop.bonusSp} SP instead."
-            else -> ""
+            }
         }
         return when {
             bonus > 0 ->
@@ -354,6 +399,8 @@ class AvatarCustomizeActivity : AppCompatActivity() {
 
     companion object {
         private const val EXTRA_STAGE = "stage_name"
+        private const val STATE_STAGE = "state_stage"
+        private const val STATE_DRAFT_PREFIX = "state_draft_"
 
         fun intent(context: Context, stageName: String): Intent =
             Intent(context, AvatarCustomizeActivity::class.java)
