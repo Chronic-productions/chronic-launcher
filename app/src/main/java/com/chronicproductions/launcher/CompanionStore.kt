@@ -169,6 +169,14 @@ class CompanionStore(context: Context) {
         return added
     }
 
+    /** True if [key] already earned its once-today award. */
+    fun hasEarnedToday(key: String): Boolean {
+        val today = LocalDate.now().toString()
+        if (prefs.getString(KEY_AWARDED_DATE, null) != today) return false
+        return key in (prefs.getStringSet(KEY_AWARDED_KEYS, emptySet())
+            ?: emptySet())
+    }
+
     /**
      * Evolution bonus. Bypasses the daily cap and is awarded once
      * per evolution stage reached (Glow +100, Flare +150, Nova +200,
@@ -791,9 +799,14 @@ class CompanionStore(context: Context) {
         parseCountMap(prefs.getString(KEY_USAGE_MORNING, null))[packageName] ?: 0
 
     /** "morning", "afternoon", "evening" or "night" — whichever has the most launches. */
-    fun busiestTimeOfDay(): String? =
-        parseCountMap(prefs.getString(KEY_USAGE_HOURS, null))
-            .entries.maxByOrNull { it.value }?.key
+    fun busiestTimeOfDay(): String? {
+        // Require a real sample: one 7pm launch ever used to make
+        // "evening" the busiest time and trigger a suggestion
+        // claiming heavy evening use.
+        val top = parseCountMap(prefs.getString(KEY_USAGE_HOURS, null))
+            .entries.maxByOrNull { it.value } ?: return null
+        return if (top.value >= 5) top.key else null
+    }
 
     fun totalLaunches(): Int =
         parseCountMap(prefs.getString(KEY_USAGE_APPS, null)).values.sum()
@@ -904,7 +917,12 @@ class CompanionStore(context: Context) {
         name.replace(Regex("[;|=]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
+            // Trim again after truncating: "<39 chars> x" used to
+            // clean to "<39 chars> ", slip past the duplicate-name
+            // check, then store trimmed as a duplicate (and pay
+            // rename SP for a no-op).
             .take(40)
+            .trim()
 
     /** True if another folder already uses this name (any case). */
     fun folderNameTaken(name: String, exceptId: String? = null): Boolean =
@@ -1227,6 +1245,30 @@ class CompanionStore(context: Context) {
         )
     }
 
+    /**
+     * Folder suggestion last put in the panel, as "date|package".
+     * An ignored one (shown on an earlier day, still pending)
+     * yields the panel to a plain hint for a day instead of
+     * starving hints forever; it returns the day after.
+     */
+    fun folderSuggestionShown(): Pair<String, String>? {
+        val raw = prefs.getString(KEY_FOLDER_SUGGESTION_SHOWN, null)
+            ?: return null
+        val parts = raw.split("|", limit = 2)
+        return if (parts.size == 2) parts[0] to parts[1] else null
+    }
+
+    fun markFolderSuggestionShown(packageName: String) {
+        prefs.edit().putString(
+            KEY_FOLDER_SUGGESTION_SHOWN,
+            "${LocalDate.now()}|$packageName"
+        ).apply()
+    }
+
+    fun clearFolderSuggestionShown() {
+        prefs.edit().remove(KEY_FOLDER_SUGGESTION_SHOWN).apply()
+    }
+
     fun dismissFolderSuggestion(packageName: String) {
         prefs.edit().putStringSet(
             KEY_DISMISSED_FOLDER_SUGGESTIONS,
@@ -1308,6 +1350,7 @@ class CompanionStore(context: Context) {
         private const val KEY_FOLDER_ASSIGNMENTS = "folder_assignments"
         private const val KEY_CUSTOM_FOLDERS = "custom_folders"
         private const val KEY_DISMISSED_FOLDER_SUGGESTIONS = "dismissed_folder_suggestions"
+        private const val KEY_FOLDER_SUGGESTION_SHOWN = "folder_suggestion_shown"
         private const val KEY_SUGGESTIONS_ENABLED = "suggestions_enabled"
         private const val KEY_SUGGESTION_FREQUENCY = "suggestion_frequency"
         private const val KEY_USAGE_APPS = "usage_apps"

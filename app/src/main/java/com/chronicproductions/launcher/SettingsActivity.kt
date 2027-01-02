@@ -1140,7 +1140,7 @@ class SettingsActivity : AppCompatActivity() {
 
         findViewById<TextView>(R.id.suggestionStatus).text =
             if (!store.suggestionsEnabled) {
-                "Weekly suggestions off — your companion won't suggest things."
+                "Weekly and folder suggestions off — daily hints still show."
             } else if (store.suggestionFrequency == Suggestions.FREQUENCY_DAILY) {
                 "Weekly suggestions on — every day. " + suggestionTimingText()
             } else {

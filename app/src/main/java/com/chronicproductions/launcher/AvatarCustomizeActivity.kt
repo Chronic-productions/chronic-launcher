@@ -344,7 +344,30 @@ class AvatarCustomizeActivity : AppCompatActivity() {
             // Normalized compare: the classic color does not count
             // as a change while a palette is showing.
             toSave = toSave.normalized()
-            if (toSave != store.avatarCustomizationFor(stage.name)) {
+            val stored = store.avatarCustomizationFor(stage.name)
+            // A crest the renderer suppresses for this stage /
+            // accessory (flame on Flare, star on Nova, crown crest
+            // under a crown accessory) is invisible: changing only
+            // it must not count as a customization or earn SP.
+            // Keep the new crest saved for if the accessory later
+            // changes; compare with the stored crest substituted.
+            fun crestHidden(crestId: String, accessoryId: String) =
+                (stage.name == "Flare" && crestId == "flame") ||
+                    (stage.name == "Nova" && crestId == "star") ||
+                    (crestId == "crown" &&
+                        (accessoryId == "crown" ||
+                            accessoryId == "cosmic-crown"))
+            // Only when BOTH crests render as nothing is the swap
+            // invisible; hidden -> visible is a real change.
+            val crestSuppressed =
+                crestHidden(toSave.crestId, toSave.accessoryId) &&
+                    crestHidden(stored.crestId, stored.accessoryId)
+            val comparable = if (crestSuppressed) {
+                toSave.copy(crestId = stored.crestId)
+            } else {
+                toSave
+            }
+            if (comparable != stored) {
                 store.saveAvatarCustomization(stage.name, toSave)
                 changedStages.add(stage.name)
             }

@@ -43,6 +43,12 @@ object UpdateChecker {
     private const val PREFS = "updates"
     private const val KEY_LAST_CHECK = "last_check_date"
     private const val KEY_PROMPTED_DATE = "prompted_date"
+    private const val KEY_LAST_ATTEMPT = "last_attempt_ms"
+    // Non-definitive results (offline, APK still attaching) retry,
+    // but not on every home resume: this is the resident launcher,
+    // so returning home would otherwise fire a GitHub API call
+    // every time and burn the unauthenticated quota.
+    private const val RETRY_AFTER_MS = 30 * 60 * 1000L
 
     /**
      * True if an update prompt already showed today (any screen).
@@ -103,6 +109,14 @@ object UpdateChecker {
             onResult(Result(null, failed = false))
             return
         }
+        if (!force) {
+            val lastAttempt = prefs.getLong(KEY_LAST_ATTEMPT, 0L)
+            val now = System.currentTimeMillis()
+            if (lastAttempt in 1..now && now - lastAttempt < RETRY_AFTER_MS) {
+                onResult(Result(null, failed = false))
+                return
+            }
+        }
         val current = currentVersion(context)
         val executor = Executors.newSingleThreadExecutor()
         executor.execute {
@@ -119,6 +133,10 @@ object UpdateChecker {
                 ?.let { it.first == null && !it.second } ?: false
             if (definitive) {
                 prefs.edit().putString(KEY_LAST_CHECK, today).apply()
+            } else {
+                prefs.edit()
+                    .putLong(KEY_LAST_ATTEMPT, System.currentTimeMillis())
+                    .apply()
             }
             val result = Result(
                 update = fetched.getOrNull()?.first,

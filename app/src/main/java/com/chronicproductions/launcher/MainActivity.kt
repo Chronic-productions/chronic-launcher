@@ -202,6 +202,12 @@ class MainActivity : AppCompatActivity() {
                     store.recordSuggestionDismissed(it.id)
                 }
             }
+            // Same button, same meaning for plain hints: "Not now"
+            // used to record nothing, so a lone remaining hint
+            // returned every day no matter how often dismissed.
+            currentHint?.let {
+                store.recordSuggestionDismissed("hint-${it.id}")
+            }
             store.markHintShown()
             showHint()
         }
@@ -1928,8 +1934,23 @@ class MainActivity : AppCompatActivity() {
             }
         }
         // Then folder suggestions: confirm-before-apply, one at a
-        // time, dismissing is permanent for that app.
-        val folderSuggestion = nextFolderSuggestion()
+        // time, dismissing is permanent for that app. One ignored
+        // since an earlier day yields today to a plain hint
+        // (marker cleared, so it is back tomorrow) instead of
+        // starving hints indefinitely.
+        var folderSuggestion = nextFolderSuggestion()
+        if (folderSuggestion != null) {
+            val shown = store.folderSuggestionShown()
+            val pkg = folderSuggestion.first.activityInfo.packageName
+            if (shown != null && shown.second == pkg &&
+                shown.first < LocalDate.now().toString()
+            ) {
+                store.clearFolderSuggestionShown()
+                folderSuggestion = null
+            } else {
+                store.markFolderSuggestionShown(pkg)
+            }
+        }
         if (folderSuggestion != null) {
             currentFolderSuggestion = folderSuggestion
             currentSuggestion = null
@@ -1937,8 +1958,17 @@ class MainActivity : AppCompatActivity() {
             val (app, folder) = folderSuggestion
             hintText.text = "Your companion suggests putting " +
                 "${app.loadLabel(packageManager)} in your ${folder.name} folder."
-            applyHintButton.text =
+            // The move key may already have paid today (manual
+            // move, then remove): do not promise SP that will
+            // not pay.
+            val movePaid = store.hasEarnedToday(
+                "move:${app.activityInfo.packageName}"
+            )
+            applyHintButton.text = if (movePaid) {
+                "Put in ${folder.name} (+0 SP — already earned today)"
+            } else {
                 "Put in ${folder.name} (+${Companion.applyHintSp(level)} SP)"
+            }
             applyHintButton.visibility = View.VISIBLE
             dismissHintButton.visibility = View.VISIBLE
             return

@@ -59,7 +59,7 @@ object Folders {
             "com.microsoft.", "microsoft", "outlook", "onedrive",
             "microsoft teams", "microsoft word", "microsoft excel",
             "microsoft edge", "powerpoint", "onenote",
-            "copilot", "xbox"
+            "microsoft copilot", "xbox"
         ),
         "samsung" to listOf(
             "com.samsung.", "com.sec.", "samsung", "galaxy store",
@@ -76,7 +76,7 @@ object Folders {
             "twitch", "bluesky", "mastodon", "bereal"
         ),
         "music" to listOf(
-            "spotify", "music", "soundcloud", "pandora", "tidal", "deezer",
+            "spotify", "music", "soundcloud", "com.pandora.", "tidal", "deezer",
             "podcast", "podcasts", "pocketcasts", "pocket casts",
             "iheartradio", "radio", "shazam", "bandcamp",
             "audible", "siriusxm"
@@ -134,7 +134,11 @@ object Folders {
         // a police scanner is a tool, not music ("radio"), and
         // Doctor Who is a game, not health ("doctor").
         if ("police scanner" in name || "scanner radio" in name ||
-            "police radio" in name || "weather radio" in name
+            "police radio" in name || "weather radio" in name ||
+            "radio scanner" in name || "emergency radio" in name ||
+            // A puzzle alarm clock is a clock, a music video
+            // maker is an editor — not a game / music app.
+            "puzzle alarm" in name || "music video" in name
         ) return "tools"
         if ("doctor who" in name) return "games"
         for ((folderId, needles) in RULES) {

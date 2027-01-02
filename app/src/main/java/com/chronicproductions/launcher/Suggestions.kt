@@ -176,7 +176,14 @@ object Suggestions {
         // docking an app that is gone, pinned, or already docked.
         // (installedPackages excludes the launcher itself, so it
         // can never suggest docking Chronic Launcher.)
-        val candidates = listOfNotNull(morning) + store.topApps(10)
+        // The morning app only outranks the most-opened app once
+        // it is a habit (>=3 morning launches); a single morning
+        // launch should not beat the real favourite.
+        val morningFirst = morning?.takeIf {
+            store.morningLaunchCount(it.first) >= 3
+        }
+        val candidates = (listOfNotNull(morningFirst) + store.topApps(10) +
+            listOfNotNull(morning)).distinctBy { it.first }
         val pick = candidates.firstOrNull { (pkg, _) ->
             (installedPackages == null || pkg in installedPackages) &&
                 pkg !in dockPackages && !store.isDockPinned(pkg)
@@ -251,7 +258,9 @@ object Suggestions {
         if (streak < 2) return null
         val bonus = Companion.streakBonusSp(level)
         val text = if (streak < 7) {
-            "You're on a $streak-day streak — ${7 - streak} more days to the +$bonus bonus."
+            "You're on a $streak-day streak — ${7 - streak} more " +
+                (if (7 - streak == 1) "day" else "days") +
+                " to the +$bonus bonus."
         } else {
             "$streak days in a row — nice streak. Your companion notices."
         }
