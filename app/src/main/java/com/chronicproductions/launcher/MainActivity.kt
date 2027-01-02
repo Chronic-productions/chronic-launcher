@@ -156,8 +156,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Customization SP feedback, once per exact change per day:
-     * flipping between two values must not farm the daily cap.
+     * Customization SP feedback, once per action per day (keyed
+     * by action+subject, not target value): flipping between
+     * two values must not farm the daily cap.
      */
     private fun earnCustomizationOnce(key: String): String {
         val requested = Companion.customizationSp(store.level())
@@ -286,7 +287,12 @@ class MainActivity : AppCompatActivity() {
         val checkIn = store.dailyCheckIn()
         if (checkIn > 0) {
             Toast.makeText(this, "Daily check-in +$checkIn SP", Toast.LENGTH_SHORT).show()
+        }
+        if (store.checkedInToday()) {
             // Daily drop roll (once a day, guarded in the store).
+            // Runs whenever today's check-in is recorded, not only
+            // on the resume that paid it: if that resume died
+            // before rolling, the day's roll was lost.
             store.rollForDrop(DropLooks.Trigger.CHECK_IN)?.let { pendingDrops.add(it) }
         }
         // Also pays any evolution bonus owed from an earlier earn
@@ -421,9 +427,20 @@ class MainActivity : AppCompatActivity() {
                     showMoveToFolderDialog(app)
                 } else {
                     store.removeFromFolder(app.activityInfo.packageName)
-                    // JP took it out on purpose: never re-suggest
-                    // putting it back (nag loop and SP farm).
-                    store.dismissFolderSuggestion(app.activityInfo.packageName)
+                    // Never re-suggest putting it back where JP
+                    // just took it out of (nag loop and SP farm) —
+                    // but only when that folder is the one the
+                    // companion would suggest. Removing it from
+                    // some other folder says nothing about the
+                    // suggested one, so that suggestion stays.
+                    if (Folders.suggestFolderId(
+                            app.activityInfo.packageName, label
+                        ) == folder.id
+                    ) {
+                        store.dismissFolderSuggestion(
+                            app.activityInfo.packageName
+                        )
+                    }
                     Toast.makeText(
                         this, "Removed from ${folder.name}", Toast.LENGTH_SHORT
                     ).show()
@@ -450,7 +467,7 @@ class MainActivity : AppCompatActivity() {
                 store.assignToFolder(app.activityInfo.packageName, folders[which].id)
                 val feedback = if (alreadyThere) "already there"
                     else earnCustomizationOnce(
-                        "move:${app.activityInfo.packageName}:${folders[which].id}"
+                        "move:${app.activityInfo.packageName}"
                     )
                 Toast.makeText(
                     this, "$label → ${folders[which].name} $feedback",
@@ -505,9 +522,7 @@ class MainActivity : AppCompatActivity() {
                     store.saveFolder(folder.copy(name = name))
                     Toast.makeText(
                         this, "Folder renamed " +
-                            earnCustomizationOnce(
-                                "rename:${folder.id}:${name.lowercase()}"
-                            ),
+                            earnCustomizationOnce("rename:${folder.id}"),
                         Toast.LENGTH_SHORT
                     ).show()
                     dialog.dismiss()
@@ -548,9 +563,7 @@ class MainActivity : AppCompatActivity() {
                     store.saveFolder(Folders.Folder(id, name, color))
                     Toast.makeText(
                         this, "Folder created " +
-                            earnCustomizationOnce(
-                                "folder-create:${name.lowercase()}"
-                            ),
+                            earnCustomizationOnce("folder-create"),
                         Toast.LENGTH_SHORT
                     ).show()
                     dialog.dismiss()
@@ -731,17 +744,15 @@ class MainActivity : AppCompatActivity() {
         val levelBefore = Companion.levelFor(lifetimeBefore)
         // Reconcile, not delta-check: a stage crossed by an earn path
         // that never announced (customization, shop) still gets its
-        // bonus paid and announced here.
-        val bonus = store.reconcileEvolutionBonus()
+        // bonus paid and announced here. Drop rolls run once per
+        // level/stage crossed (guarded per level in the store, so
+        // repeat calls here — every resume/earn — cannot re-roll
+        // the same level), and a full-collection conversion that
+        // crosses another level/stage gets its follow-up too.
+        val progress = store.reconcileProgress(levelBefore)
+        val bonus = progress.bonusSp
         val stageAfter = store.stage()
-        // Drop rolls: evolution guarantees a drop, level-up rolls.
-        // Guarded once per level in the store, so repeat calls
-        // here (every resume/earn) cannot re-roll the same level.
-        when {
-            bonus > 0 -> store.rollForDrop(DropLooks.Trigger.EVOLUTION)
-            store.level() > levelBefore -> store.rollForDrop(DropLooks.Trigger.LEVEL_UP)
-            else -> null
-        }?.let { pendingDrops.add(it) }
+        pendingDrops.addAll(progress.drops)
         if (bonus > 0) {
             Toast.makeText(
                 this,

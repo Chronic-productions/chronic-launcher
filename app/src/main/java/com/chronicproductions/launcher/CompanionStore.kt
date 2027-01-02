@@ -129,17 +129,25 @@ class CompanionStore(context: Context) {
     }
 
     /**
-     * Earn customization SP once per [key] per day. Oscillating
-     * between two looks/backgrounds/avatar colors/folder names,
-     * moving one app back and forth, or create/delete/recreate of
-     * the same folder used to pay every time until the daily cap
-     * (20 look flips = the whole 200 SP cap, no net change).
-     * Returns SP added, or null if this exact change already
-     * earned today (the change itself still applies).
+     * Earn customization SP once per [key] per day. Keys are
+     * action+subject (e.g. "look", "rename:<folderId>",
+     * "avatar-custom:<stage>"), never the target value:
+     * oscillating between two looks/backgrounds/avatar colors/
+     * folder names, moving one app back and forth, or
+     * create/delete/recreate folders used to pay every time
+     * until the daily cap (20 look flips = the whole 200 SP
+     * cap, no net change).
+     * Returns SP added, or null if this action already earned
+     * today (the change itself still applies).
      */
     fun earnOnceToday(key: String, amount: Int): Int? {
         val today = LocalDate.now().toString()
-        val awarded = if (prefs.getString(KEY_AWARDED_DATE, null) == today) {
+        val awardedDate = prefs.getString(KEY_AWARDED_DATE, null)
+        // Clock moved back: a future award record must not be
+        // overwritten, or its keys could earn again on both
+        // dates. Treat as already earned, record untouched.
+        if (awardedDate != null && awardedDate > today) return null
+        val awarded = if (awardedDate == today) {
             prefs.getStringSet(KEY_AWARDED_KEYS, emptySet()) ?: emptySet()
         } else {
             emptySet()
@@ -266,6 +274,10 @@ class CompanionStore(context: Context) {
             .apply()
         return earned
     }
+
+    /** True if the daily check-in is recorded for today. */
+    fun checkedInToday(today: LocalDate = LocalDate.now()): Boolean =
+        prefs.getString(KEY_LAST_CHECKIN, null) == today.toString()
 
     /**
      * Hints shared today. The companion never nags: 1 hint a day,
@@ -444,24 +456,45 @@ class CompanionStore(context: Context) {
         today: LocalDate = LocalDate.now(),
         random: kotlin.random.Random = kotlin.random.Random.Default
     ): DropOutcome? {
-        when (trigger) {
-            DropLooks.Trigger.CHECK_IN -> {
-                val last = prefs.getString(KEY_LAST_DROP_ROLL_DATE, null)
-                // >= : today already rolled, or a future record
-                // (clock moved back) must not be overwritten.
-                if (last != null && last >= today.toString()) return null
-                prefs.edit().putString(KEY_LAST_DROP_ROLL_DATE, today.toString()).apply()
-            }
-            DropLooks.Trigger.LEVEL_UP, DropLooks.Trigger.EVOLUTION -> {
-                val level = level()
-                if (prefs.getInt(KEY_LAST_DROP_LEVEL, 0) >= level &&
-                    trigger == DropLooks.Trigger.LEVEL_UP
-                ) {
-                    return null
-                }
-                prefs.edit().putInt(KEY_LAST_DROP_LEVEL, level).apply()
-            }
+        if (trigger == DropLooks.Trigger.CHECK_IN) {
+            val last = prefs.getString(KEY_LAST_DROP_ROLL_DATE, null)
+            // >= : today already rolled, or a future record
+            // (clock moved back) must not be overwritten.
+            if (last != null && last >= today.toString()) return null
+            prefs.edit().putString(KEY_LAST_DROP_ROLL_DATE, today.toString()).apply()
+            return rollDropOutcome(trigger, random)
         }
+        return rollForDropAt(trigger, level(), random)
+    }
+
+    /**
+     * Roll for one specific level crossed. The guard advances
+     * only to [forLevel] (never straight to the current level),
+     * so a multi-level jump rolls once per level instead of
+     * once total. Evolution rolls are not guard-blocked: each
+     * stage's bonus is paid once, and its guaranteed roll rides
+     * on that payment (see [reconcileProgress]).
+     */
+    private fun rollForDropAt(
+        trigger: DropLooks.Trigger,
+        forLevel: Int,
+        random: kotlin.random.Random = kotlin.random.Random.Default
+    ): DropOutcome? {
+        val guard = prefs.getInt(KEY_LAST_DROP_LEVEL, 0)
+        if (trigger == DropLooks.Trigger.LEVEL_UP && guard >= forLevel) {
+            return null
+        }
+        prefs.edit()
+            .putInt(KEY_LAST_DROP_LEVEL, maxOf(guard, forLevel))
+            .apply()
+        return rollDropOutcome(trigger, random)
+    }
+
+    /** Chance roll + series pick (or full-collection SP conversion). */
+    private fun rollDropOutcome(
+        trigger: DropLooks.Trigger,
+        random: kotlin.random.Random
+    ): DropOutcome? {
         if (random.nextDouble() >= DropLooks.dropChance(trigger, level())) {
             return null
         }
@@ -474,6 +507,79 @@ class CompanionStore(context: Context) {
             .putStringSet(KEY_OWNED_DROP_LOOKS, ownedDropLookIds() + series.id)
             .apply()
         return DropOutcome(series, 0)
+    }
+
+    /** Evolution bonus paid + drop outcomes from [reconcileProgress]. */
+    data class ProgressOutcome(val bonusSp: Int, val drops: List<DropOutcome>)
+
+    /**
+     * Shared post-earn processing for every earn path: pay any
+     * evolution bonus owed, then roll for a drop once per level
+     * crossed since [levelBefore] (guaranteed evolution roll
+     * for each stage crossed, level-up roll for the rest), in
+     * ascending order so the guard advances level by level.
+     *
+     * Loops (bounded) because a full-collection conversion
+     * (+50 SP) or an evolution bonus can itself cross another
+     * level/stage, which then earns its own bonus/roll instead
+     * of being skipped. A capped-out chain leaves the guard at
+     * the last level rolled, and the next call picks the
+     * remaining levels up from there.
+     */
+    fun reconcileProgress(levelBefore: Int): ProgressOutcome {
+        var bonusTotal = 0
+        val drops = mutableListOf<DropOutcome>()
+        val guard = prefs.getInt(KEY_LAST_DROP_LEVEL, 0)
+        // Levels above the guard but at/below levelBefore were
+        // crossed without rolling (capped chain, or an earn path
+        // that skipped processing): roll them now. Guard 0 means
+        // no level has rolled yet, so there is no backlog to
+        // invent for levels reached before this existed.
+        var processedLevel =
+            if (guard in 1 until levelBefore) guard else levelBefore
+        var iterations = 0
+        while (iterations < 10) {
+            iterations++
+            val bonusStageBefore = prefs.getInt(KEY_LAST_BONUS_STAGE, 0)
+            val bonus = reconcileEvolutionBonus()
+            bonusTotal += bonus
+            val bonusStageAfter = prefs.getInt(KEY_LAST_BONUS_STAGE, 0)
+            val evolutionLevels = CompanionLogic.STAGES
+                .filter {
+                    it.level > 1 &&
+                        it.level in (bonusStageBefore + 1)..bonusStageAfter
+                }
+                .map { it.level }
+            // A stage paid retroactively (already passed before
+            // this earn) still gets its guaranteed roll.
+            for (stageLevel in evolutionLevels.filter { it <= processedLevel }) {
+                rollForDropAt(DropLooks.Trigger.EVOLUTION, stageLevel)
+                    ?.let { drops.add(it) }
+            }
+            val currentLevel = level()
+            var rolledLevel = false
+            while (processedLevel < currentLevel) {
+                val nextLevel = processedLevel + 1
+                val trigger = if (nextLevel in evolutionLevels) {
+                    DropLooks.Trigger.EVOLUTION
+                } else {
+                    DropLooks.Trigger.LEVEL_UP
+                }
+                rollForDropAt(trigger, nextLevel)?.let { drops.add(it) }
+                processedLevel = nextLevel
+                rolledLevel = true
+            }
+            // Done once every crossed level rolled and no bonus
+            // is owed; otherwise a conversion/bonus crossed more
+            // and the next iteration handles it.
+            if (processedLevel >= level() &&
+                bonusStageAfter >= stage().level
+            ) {
+                break
+            }
+            if (bonus == 0 && !rolledLevel && evolutionLevels.isEmpty()) break
+        }
+        return ProgressOutcome(bonusTotal, drops)
     }
 
     /**
@@ -557,13 +663,24 @@ class CompanionStore(context: Context) {
             decayCounts(morning)
             decayCounts(hours)
         }
-        // Keep only the 10 most-launched apps.
+        // Keep only the 10 most-launched apps overall, and the
+        // morning counts' own top 10: trimming morning to the
+        // overall top 10 could erase the real morning app just
+        // because other apps dominate the rest of the day.
         val trimmed = apps.entries.sortedByDescending { it.value }.take(10)
+            .associate { it.key to it.value }
+        val morningTrimmed = morning.entries
+            .sortedByDescending { it.value }.take(10)
             .associate { it.key to it.value }
         prefs.edit()
             .putString(KEY_USAGE_APPS, encodeCountMap(trimmed))
-            .putString(KEY_USAGE_LABELS, encodeLabelMap(labels.filterKeys { it in trimmed }))
-            .putString(KEY_USAGE_MORNING, encodeCountMap(morning.filterKeys { it in trimmed }))
+            .putString(
+                KEY_USAGE_LABELS,
+                encodeLabelMap(
+                    labels.filterKeys { it in trimmed || it in morningTrimmed }
+                )
+            )
+            .putString(KEY_USAGE_MORNING, encodeCountMap(morningTrimmed))
             .putString(KEY_USAGE_HOURS, encodeCountMap(hours))
             .apply()
     }
@@ -616,6 +733,10 @@ class CompanionStore(context: Context) {
         val top = morning.entries.maxByOrNull { it.value } ?: return null
         return top.key to (labels[top.key] ?: top.key)
     }
+
+    /** Recorded morning launches (6am-noon) for one app. */
+    fun morningLaunchCount(packageName: String): Int =
+        parseCountMap(prefs.getString(KEY_USAGE_MORNING, null))[packageName] ?: 0
 
     /** "morning", "afternoon", "evening" or "night" — whichever has the most launches. */
     fun busiestTimeOfDay(): String? =
@@ -814,14 +935,21 @@ class CompanionStore(context: Context) {
         val decoded = AvatarCustomization.decode(entry, fallback)
         // Locked premium choices never render without entitlement
         // (e.g. corrupt/legacy prefs); fall back per-field.
-        return if (premiumAvatarPackUnlocked()) decoded
-        else AvatarCustomization.withoutPremium(decoded, fallback)
+        // Normalized last, so a stripped premium palette falls
+        // back to classic with its color intact, while a free
+        // non-classic palette drops the invisible classic color.
+        val stripped = if (premiumAvatarPackUnlocked()) decoded
+            else AvatarCustomization.withoutPremium(decoded, fallback)
+        return stripped.normalized()
     }
 
     fun saveAvatarCustomization(
         stageName: String,
-        custom: AvatarCustomization.Customization
+        customIn: AvatarCustomization.Customization
     ) {
+        // Single normalization point: the classic color is only
+        // stored under the classic palette (see normalized()).
+        val custom = customIn.normalized()
         val existing = (prefs.getString(KEY_AVATAR_CUSTOMIZATION, "") ?: "")
             .split(";").filter { it.isNotBlank() && !it.startsWith("$stageName=") }
         val updated = existing + "$stageName=${custom.encode()}"

@@ -98,8 +98,9 @@ class SettingsActivity : AppCompatActivity() {
     private fun earnCustomization(key: String? = null): String {
         val levelBefore = store.level()
         val requested = Companion.customizationSp(levelBefore)
-        // Once per exact change per day (keyed call sites):
-        // flipping between two values must not farm the cap.
+        // Once per action per day (keyed call sites, keyed by
+        // action+subject, not target value): flipping between
+        // two values must not farm the cap.
         val earned = if (key == null) store.earn(requested)
             else store.earnOnceToday(key, requested)
         val feedback = if (earned == null) {
@@ -107,23 +108,46 @@ class SettingsActivity : AppCompatActivity() {
         } else {
             store.awardFeedback(requested, earned)
         }
-        // A stage crossed here still pays its evolution bonus, and
-        // the balance/upgrades header never goes stale after an earn.
-        val bonus = store.reconcileEvolutionBonus()
-        // Drop roll: evolution guarantees, level-up rolls (guarded
-        // once per level in the store).
-        val drop = when {
-            bonus > 0 -> store.rollForDrop(DropLooks.Trigger.EVOLUTION)
-            store.level() > levelBefore -> store.rollForDrop(DropLooks.Trigger.LEVEL_UP)
-            else -> null
+        return finishEarn(feedback, levelBefore)
+    }
+
+    /**
+     * Customization SP for equipping a drop look (once per look
+     * ever, in the store), with the same evolution-bonus +
+     * drop-roll processing as every other earn. The look must
+     * already be set. Used by both the collection and the look
+     * picker, so neither path can pay twice or skip a bonus.
+     */
+    private fun earnDropEquip(lookId: String): String {
+        val levelBefore = store.level()
+        val requested = Companion.customizationSp(levelBefore)
+        val awarded = store.awardDropEquipOnce(lookId)
+        val feedback = if (awarded == null) {
+            "+0 SP — already earned for equipping that look"
+        } else {
+            store.awardFeedback(requested, awarded)
         }
-        val droppedSeries = drop?.series
-        val dropText = when {
-            droppedSeries != null ->
-                " ✦ New look dropped: ${droppedSeries.name} (${droppedSeries.rarity.label})!" +
+        return finishEarn(feedback, levelBefore)
+    }
+
+    /**
+     * After an earn: pay any evolution bonus owed, roll for
+     * drops (once per level/stage crossed), refresh headers so
+     * they never go stale, and build the feedback suffix.
+     */
+    private fun finishEarn(feedback: String, levelBefore: Int): String {
+        val progress = store.reconcileProgress(levelBefore)
+        val bonus = progress.bonusSp
+        val dropText = progress.drops.joinToString("") { drop ->
+            val droppedSeries = drop.series
+            if (droppedSeries != null) {
+                " ✦ New look dropped: ${droppedSeries.name} " +
+                    "(${droppedSeries.rarity.label})!" +
                     " Equip it in Look collection below."
-            drop != null -> " Drop roll hit — collection complete, +${drop.bonusSp} SP instead."
-            else -> ""
+            } else {
+                " Drop roll hit — collection complete, " +
+                    "+${drop.bonusSp} SP instead."
+            }
         }
         refreshShop()
         // A stage crossed here unlocks its avatar button at once,
@@ -371,7 +395,7 @@ class SettingsActivity : AppCompatActivity() {
                             this,
                             "Background: your look's background" +
                                 if (changed) " " +
-                                    earnCustomization("background:look") else "",
+                                    earnCustomization("background") else "",
                             Toast.LENGTH_SHORT
                         ).show()
                     } else {
@@ -385,7 +409,7 @@ class SettingsActivity : AppCompatActivity() {
                             this,
                             "Background: ${variant.name}" +
                                 if (changed) " " +
-                                    earnCustomization("background:${variant.id}") else "",
+                                    earnCustomization("background") else "",
                             Toast.LENGTH_SHORT
                         ).show()
                     }
@@ -412,10 +436,19 @@ class SettingsActivity : AppCompatActivity() {
                     // Only on a real change: re-picking the current
                     // look must not reset the rotation timer.
                     if (changed) store.setLook(looks[which].id)
+                    // Drop looks pay once per look ever (same as
+                    // the collection); starter looks pay once a
+                    // day. Routing a drop look through the daily
+                    // earn let it pay again after the collection
+                    // equip already had.
+                    val earnText = when {
+                        !changed -> ""
+                        looks[which].isDrop ->
+                            " " + earnDropEquip(looks[which].id)
+                        else -> " " + earnCustomization("look")
+                    }
                     Toast.makeText(
-                        this, "Look: ${looks[which].name}" +
-                            if (changed) " " +
-                                earnCustomization("look:${looks[which].id}") else "",
+                        this, "Look: ${looks[which].name}$earnText",
                         Toast.LENGTH_SHORT
                     ).show()
                     if (changed) refreshCollection()
@@ -473,16 +506,14 @@ class SettingsActivity : AppCompatActivity() {
                         ).show()
                     } else if (!equipped) {
                         store.setLook(series.id)
-                        val requested = Companion.customizationSp(store.level())
-                        val awarded = store.awardDropEquipOnce(series.id)
-                        val feedback = when {
-                            awarded == null -> ""
-                            else -> " " + store.awardFeedback(requested, awarded)
-                        }
+                        // Same bonus/drop-roll processing as every
+                        // other earn: crossing a level/stage here
+                        // used to skip both.
+                        val feedback = " " + earnDropEquip(series.id)
                         Toast.makeText(
                             this@SettingsActivity,
                             "Look equipped: ${series.name}$feedback",
-                            Toast.LENGTH_SHORT
+                            Toast.LENGTH_LONG
                         ).show()
                         refreshShop()
                         refreshCollection()
@@ -581,9 +612,7 @@ class SettingsActivity : AppCompatActivity() {
                     store.saveFolder(folder.copy(name = name))
                     Toast.makeText(
                         this, "Folder renamed " +
-                            earnCustomization(
-                                "rename:${folder.id}:${name.lowercase()}"
-                            ),
+                            earnCustomization("rename:${folder.id}"),
                         Toast.LENGTH_SHORT
                     ).show()
                     dialog.dismiss()
@@ -605,7 +634,7 @@ class SettingsActivity : AppCompatActivity() {
                     Toast.makeText(
                         this@SettingsActivity,
                         "Folder color changed " + earnCustomization(
-                            "folder-color:${folder.id}:${colors[which]}"
+                            "folder-color:${folder.id}"
                         ),
                         Toast.LENGTH_SHORT
                     ).show()
@@ -644,9 +673,7 @@ class SettingsActivity : AppCompatActivity() {
                     store.saveFolder(Folders.Folder(id, name, color))
                     Toast.makeText(
                         this, "Folder created " +
-                            earnCustomization(
-                                "folder-create:${name.lowercase()}"
-                            ),
+                            earnCustomization("folder-create"),
                         Toast.LENGTH_SHORT
                     ).show()
                     dialog.dismiss()
@@ -819,10 +846,17 @@ class SettingsActivity : AppCompatActivity() {
         // on the home screen to earn SP for applying one.
         val hintsContainer = findViewById<LinearLayout>(R.id.hintsContainer)
         hintsContainer.removeAllViews()
-        for (hint in Companion.hintsFor(
+        // Same filter as the home panel: applied/dismissed hints
+        // (and the one just shared) do not reappear here.
+        val visibleHints = Companion.hintsFor(
             level, store.currentFont, store.currentIcon,
             store.currentLayout, store.currentLookId
-        )) {
+        ).filter {
+            "hint-${it.id}" != store.lastSuggestionId() &&
+                "hint-${it.id}" !in store.dismissedSuggestionIds() &&
+                "hint-${it.id}" !in store.appliedSuggestionIds()
+        }
+        for (hint in visibleHints) {
             val view = TextView(this).apply {
                 text = "• ${hint.text}"
                 setTextColor(getColor(R.color.text_secondary))

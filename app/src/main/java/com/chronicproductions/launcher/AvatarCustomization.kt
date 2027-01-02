@@ -47,7 +47,19 @@ object AvatarCustomization {
         val crestId: String = "orb",
         val backgroundId: String = "none"
     ) {
-        /** Stable pipe encoding for prefs + SP anti-farm key. */
+        /**
+         * Canonical form for save/compare: [colorHex] only renders
+         * under the classic palette, so under any other palette it
+         * is forced to a fixed default. Otherwise flipping the
+         * invisible classic color while a palette is showing would
+         * look like a new customization (and farm SP) with no
+         * visible change.
+         */
+        fun normalized(): Customization =
+            if (paletteId == "classic") this
+            else copy(colorHex = DEFAULT_COLOR_HEX)
+
+        /** Stable pipe encoding for prefs. */
         fun encode(): String = listOf(
             paletteId, colorHex, eyeId, mouthId, wingId,
             accessoryId, auraId, if (blush) "1" else "0",
@@ -65,6 +77,9 @@ object AvatarCustomization {
                 CRESTS.any { it.id == crestId && it.tier == Tier.PREMIUM } ||
                 BACKGROUNDS.any { it.id == backgroundId && it.tier == Tier.PREMIUM }
     }
+
+    /** Fixed [Customization.colorHex] under non-classic palettes. */
+    const val DEFAULT_COLOR_HEX = "#D4AF37"
 
     val PALETTES = listOf(
         Palette("classic", "Classic (your color)", "#D4AF37", "#D4AF37"),
@@ -178,12 +193,21 @@ object AvatarCustomization {
             "Zenith" -> "crown"
             else -> "none"
         }
+        // Legacy saved style ids are only trusted if they are a
+        // known free crest (CRESTS' free ids mirror
+        // CompanionAvatars.STYLES); anything else (corrupt prefs,
+        // a premium crest id, an id from another version) falls
+        // back to the stage's default crest instead of rendering
+        // an unknown/premium emblem.
+        val crest = saved.styleId.takeIf { id ->
+            CRESTS.any { it.id == id && it.tier == Tier.FREE }
+        } ?: CompanionAvatars.defaultFor(stageName).styleId
         return Customization(
             paletteId = "classic",
             colorHex = saved.colorHex,
             wingId = wings,
             accessoryId = accessory,
-            crestId = saved.styleId
+            crestId = crest
         )
     }
 

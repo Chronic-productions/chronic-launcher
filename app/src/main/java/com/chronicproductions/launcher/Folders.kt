@@ -73,16 +73,23 @@ object Folders {
         "social" to listOf(
             "tiktok", "snapchat", "telegram", "pinterest", "twitter",
             "reddit", "discord", "signal", "onlyfans", "chaturbate",
-            "twitch", "bluesky"
+            "twitch", "bluesky", "mastodon", "bereal"
         ),
         "music" to listOf(
             "spotify", "music", "soundcloud", "pandora", "tidal", "deezer",
             "podcast", "podcasts", "pocketcasts", "pocket casts",
-            "iheartradio", "radio", "shazam", "bandcamp"
+            "iheartradio", "radio", "shazam", "bandcamp",
+            "audible", "siriusxm"
         ),
         "money" to listOf(
             "bank", "chime", "cash app", "venmo", "paypal", "wallet",
             "coinbase", "robinhood", "finance", "budget", "credit", "zelle",
+            // Phrases, not bare "chase": a game with Chase in the
+            // name is not a bank. Glued package segments catch
+            // the real apps whose labels are just the brand.
+            "chase mobile", "chase bank", "wells fargo", "wellsfargo",
+            "capital one", "capitalone", "american express",
+            "americanexpress", "amex",
             // No bare "snap" ("Snap Camera" is not EBT SNAP).
             "bioLife".lowercase(), "ebt", "ebtedge", "connectebt",
             "connect ebt", "snap ebt", "benefits"
@@ -90,18 +97,25 @@ object Folders {
         "health" to listOf(
             "health", "fitness", "myfitnesspal", "mychart", "ambetter", "pharmacy",
             "cvs", "walgreens", "doctor", "medical", "workout", "steps",
-            "sleep", "meditation", "calm", "headspace", "fitbit", "strava"
+            "sleep", "meditation", "calm", "headspace", "fitbit", "strava",
+            "goodrx", "zocdoc"
         ),
         "games" to listOf(
             "game", "games", "epic games", "starcraft", "minecraft",
             "roblox", "fortnite",
             "candy crush", "pokemon", "chess", "solitaire", "steam",
-            "playstation", "nintendo", "clash", "puzzle"
+            "playstation", "nintendo", "clash", "puzzle",
+            "among us", "call of duty"
         ),
         "tools" to listOf(
             "settings", "calculator", "clock", "files", "file manager",
             "weather", "notes", "flashlight", "scanner", "vpn", "nordvpn", "cleaner",
-            "battery", "compass", "converter", "editor", "gallery"
+            "battery", "compass", "converter", "editor", "gallery",
+            // Everyday utilities with no brand folder of their own
+            // (brand variants still match their brand rule first).
+            "calendar", "contacts", "phone", "messages", "camera",
+            "browser", "downloads", "ipvanish", "dropbox",
+            "acrobat", "adobe acrobat"
         )
     )
 
@@ -119,7 +133,9 @@ object Folders {
         // Context exceptions before the generic first-match rules:
         // a police scanner is a tool, not music ("radio"), and
         // Doctor Who is a game, not health ("doctor").
-        if ("police scanner" in name || "scanner radio" in name) return "tools"
+        if ("police scanner" in name || "scanner radio" in name ||
+            "police radio" in name || "weather radio" in name
+        ) return "tools"
         if ("doctor who" in name) return "games"
         for ((folderId, needles) in RULES) {
             val hit = needles.any { needle ->

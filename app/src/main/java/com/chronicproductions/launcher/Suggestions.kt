@@ -176,7 +176,15 @@ object Suggestions {
                 pkg !in dockPackages && !store.isDockPinned(pkg)
         } ?: return null
         val (pkg, label) = pick
-        val whenText = if (pick == morning) "most mornings" else "most often"
+        // "Most mornings" needs a habit behind it: below 3
+        // recorded morning launches, say only that it is a
+        // morning app.
+        val whenText = when {
+            pick == morning && store.morningLaunchCount(pkg) >= 3 ->
+                "most mornings"
+            pick == morning -> "in the morning"
+            else -> "most often"
+        }
         val base = if (level >= 10) {
             "You open $label $whenText — put it in your dock so it's one tap away?"
         } else {
@@ -276,7 +284,10 @@ object Suggestions {
         store: CompanionStore,
         installedPackages: Set<String>?
     ): Suggestion? {
-        val (pkg, label) = store.topApps(5).firstOrNull { (p, _) ->
+        // Top 10, matching what usage tracking keeps: with 5, an
+        // uninstalled top app could hide the real recap pick
+        // sitting at 6-10.
+        val (pkg, label) = store.topApps(10).firstOrNull { (p, _) ->
             installedPackages == null || p in installedPackages
         } ?: return null
         return Suggestion(
